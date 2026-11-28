@@ -175,13 +175,6 @@ app.post('/api/logout', (req, res) => {
 
 app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
 
-// Задевает чужие устройства, поэтому только с действующей сессией
-app.post('/api/logout-all', (req, res) => {
-	sessions.revokeAll();
-	sessions.clearCookie(res);
-	res.status(204).end();
-});
-
 app.get('/api/settings', (req, res) => res.json(store.getSettings()));
 
 const CONFLICT_TEXT = {

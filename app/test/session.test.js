@@ -63,22 +63,6 @@ test('сессия истекает через 30 дней', (t) => {
 	assert.equal(s.fromRequest(reqWith(cookie)), false);
 });
 
-test('«выйти везде» отзывает выданные раньше и переживает перезапуск', (t) => {
-	const revokeFile = tempFile(t);
-	const s = make(t, { revokeFile });
-	const old = issue(s);
-	const now = Date.now();
-	t.mock.method(Date, 'now', () => now + 1000);
-	s.revokeAll();
-	assert.equal(s.fromRequest(reqWith(old)), false);
-	t.mock.method(Date, 'now', () => now + 2000);
-	const fresh = issue(s);
-	assert.equal(s.fromRequest(reqWith(fresh)), true);
-	const restarted = make(t, { revokeFile });
-	assert.equal(restarted.fromRequest(reqWith(old)), false);
-	assert.equal(restarted.fromRequest(reqWith(fresh)), true);
-});
-
 test('смена пароля или секрета завершает сессии', (t) => {
 	const cookie = issue(make(t));
 	assert.equal(make(t, { password: 'new' }).fromRequest(reqWith(cookie)), false);
@@ -89,7 +73,7 @@ test('смена пароля или секрета завершает сесс�
 test('«выйти» отзывает только свой токен и переживает перезапуск', (t) => {
 	const revokeFile = tempFile(t);
 	const s = make(t, { revokeFile });
-	// чужой выдан раньше: «выйти везде» в этот момент отозвал бы и его
+	// чужой выдан раньше: отзыв всех выданных до выхода, как до 2.2.0-rc.2, задел бы и его
 	const other = issue(s);
 	const now = Date.now();
 	t.mock.method(Date, 'now', () => now + 1);
@@ -122,7 +106,7 @@ test('«выйти» с недействительным токеном ниче
 	assert.equal(fs.existsSync(revokeFile), false);
 });
 
-test('файл 2.0.0 без revoked читается', (t) => {
+test('notBefore из файла до 2.2.0-rc.2 действует и переживает запись отзыва', (t) => {
 	const revokeFile = tempFile(t);
 	const old = issue(make(t, { revokeFile }));
 	const now = Date.now();
@@ -131,4 +115,6 @@ test('файл 2.0.0 без revoked читается', (t) => {
 	const s = make(t, { revokeFile });
 	assert.equal(s.fromRequest(reqWith(old)), false);
 	assert.equal(s.fromRequest(reqWith(issue(s))), true);
+	s.revoke(reqWith(issue(s)));
+	assert.equal(make(t, { revokeFile }).fromRequest(reqWith(old)), false);
 });
