@@ -117,6 +117,11 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const api = await s.json('GET', '/api/settings');
 		assert.equal(api.status, 401);
 		assert.equal(api.body.message, 'Сессия закончилась, войдите снова');
+		// PDF открывается в окне браузера — там страница со ссылкой на вход, а не JSON
+		const pdf = await s.request('GET', '/api/uploads/1/samples/7/pdf');
+		assert.equal(pdf.status, 401);
+		assert.match(pdf.headers.get('content-type'), /^text\/html/);
+		assert.match(await pdf.text(), /href="\/login"/);
 	});
 
 	test('неверный вход — 401 с задержкой; верный — cookie', async () => {
