@@ -212,7 +212,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 }
 .archive p { margin: 0; }
 .archive .common-grid { margin-top: 4px; }
-.input:disabled { color: var(--ink-2); background: var(--sunken); cursor: not-allowed; }
+.input[readonly] { color: var(--ink-2); background: var(--sunken); }
 .seg { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .seg label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .warning { margin: 0; color: var(--warn); font-size: var(--fs-s); }

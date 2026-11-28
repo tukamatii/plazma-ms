@@ -107,15 +107,6 @@
 								<span class="field-hint" id="rep-analysed-hint">{{ dateHint(common.dataAnalize, false) }}</span>
 							</div>
 							<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
-							<label class="field">
-								<span>Следующий № отчёта</span>
-								<span class="number-input">
-									<input class="input mono" id="rep-next" v-model="counter.input" @change="saveCounter" inputmode="numeric"
-										:aria-invalid="counter.error ? 'true' : 'false'" :aria-describedby="counter.error ? 'rep-next-hint' : null">
-									<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
-								</span>
-								<span class="field-hint" id="rep-next-hint" v-if="counter.error">{{ counter.error }}</span>
-							</label>
 						</div>
 						<form class="renumber" @submit.prevent="renumberSamples" v-if="samples.length">
 							<label for="renumber-from">Перенумеровать пробы с №</label>
@@ -149,15 +140,25 @@
 					<div class="archive" v-else role="group" aria-labelledby="archive-title">
 						<p id="archive-title">Пороги и общие поля для отчётов:</p>
 						<div class="seg">
-							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot')"> на момент загрузки</label>
-							<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current')"> текущие</label>
+							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot', $event)"> на момент загрузки</label>
+							<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current', $event)"> текущие</label>
 						</div>
 						<div class="report-grid common-grid" v-if="archiveView" role="group" aria-label="Общие данные отчётов этой загрузки">
-							<label class="field"><span>Дата отчёта</span><input class="input" id="arch-date" :value="archiveView.date" @input="archive.common.date = $event.target.value" :disabled="settingsMode === 'current'" placeholder="дд.мм.гггг"></label>
-							<label class="field"><span>Дата анализа</span><input class="input" id="arch-analysed" :value="archiveView.dataAnalize" @input="archive.common.dataAnalize = $event.target.value" :disabled="settingsMode === 'current'" placeholder="дд.мм.гггг"></label>
-							<label class="field"><span>Прибор</span><input class="input" id="arch-device" :value="archiveView.pribor" @input="archive.common.pribor = $event.target.value" :disabled="settingsMode === 'current'"></label>
+							<div class="field">
+								<label for="arch-date">Дата отчёта</label>
+								<input class="input" id="arch-date" :value="archiveView.date" @input="archive.common.date = $event.target.value" :readonly="settingsMode === 'current'" placeholder="дд.мм.гггг"
+									:aria-invalid="isDate(archiveView.date) ? 'false' : 'true'" aria-describedby="arch-date-hint">
+								<span class="field-hint" id="arch-date-hint">{{ dateHint(archiveView.date, true) }}</span>
+							</div>
+							<div class="field">
+								<label for="arch-analysed">Дата анализа</label>
+								<input class="input" id="arch-analysed" :value="archiveView.dataAnalize" @input="archive.common.dataAnalize = $event.target.value" :readonly="settingsMode === 'current'" placeholder="дд.мм.гггг"
+									:aria-invalid="isDate(archiveView.dataAnalize) ? 'false' : 'true'" aria-describedby="arch-analysed-hint">
+								<span class="field-hint" id="arch-analysed-hint">{{ dateHint(archiveView.dataAnalize, false) }}</span>
+							</div>
+							<label class="field"><span>Прибор</span><input class="input" id="arch-device" :value="archiveView.pribor" @input="archive.common.pribor = $event.target.value" :readonly="settingsMode === 'current'"></label>
 						</div>
-						<p class="hint" v-if="settingsMode === 'current'">Текущие общие поля — правятся у текущей загрузки</p>
+						<p class="hint" v-if="settingsMode === 'current'">Это текущие общие поля, только для просмотра. Чтобы поправить даты и прибор только этой загрузки, выберите «на момент загрузки»</p>
 					</div>
 
 					<p class="warning" v-if="warningText" role="alert">{{ warningText }}</p>
@@ -247,16 +248,17 @@
 		<div class="panel" role="tabpanel" id="panel-upload" aria-labelledby="tab-upload" v-show="tab === 'upload'">
 			<section class="step" aria-labelledby="step-excel">
 				<h2 id="step-excel">Файл Excel</h2>
-				<label class="field first-number">
-					<span>Первый № отчёта</span>
+				<div class="field first-number">
+					<label for="up-first">Первый № отчёта</label>
 					<span class="number-input">
-						<input class="input mono" id="up-first" v-model="counter.input" @change="saveCounter" inputmode="numeric"
+						<input class="input mono" id="up-first" v-model="counter.input" inputmode="numeric"
 							:aria-invalid="counter.error ? 'true' : 'false'" aria-describedby="up-first-hint">
 						<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
 					</span>
-					<span class="field-hint" id="up-first-hint" v-if="counter.error">{{ counter.error }}</span>
-					<span class="hint" id="up-first-hint" v-else>Новые пробы файла получат номера с этого. Пробы из прошлой загрузки сохранят свои</span>
-				</label>
+					<span class="field-hint" id="up-first-hint" role="alert" v-if="counter.error">{{ counter.error }}</span>
+					<span class="hint" id="up-first-hint" v-else>Номер вида {{ counter.input || '240' }}-{{ String(counter.year).slice(-2) }} получит первая новая проба загружаемого файла.
+						Пробы из прошлой загрузки сохранят свои номера</span>
+				</div>
 				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
 					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
 					<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
@@ -400,7 +402,7 @@
 							<option v-for="c in compareChoices" :key="c.mark" :value="c.mark">{{ c.same ? '★ ' : '' }}{{ c.mark }}</option>
 						</select>
 					</label>
-					<p class="hint">★ — тот же заказчик. Пробу выбирает лаборант: чужие данные в отчёт клиента не попадут сами.</p>
+					<p class="hint">★ — тот же заказчик. Пробу выбирает специалист: чужие данные в отчёт клиента не попадут сами.</p>
 					<p class="error" v-if="compare.error" role="alert">{{ compare.error }}</p>
 				</fieldset>
 			</div>

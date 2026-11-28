@@ -368,20 +368,25 @@ app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res)
 	res.status(204).end();
 });
 
-// Удаление скрывает пробу только в этой загрузке; маркировка — та, что видел лаборант
+// Удаление скрывает пробу только в этой загрузке; маркировка — та, что видел специалист
 for (const action of ['delete', 'restore']) {
 	app.post(`/api/uploads/:id/samples/:row/${action}`, express.json({ limit: '10kb' }), async (req, res) => {
 		const id = positiveInt(req.params.id), row = positiveInt(req.params.row);
-		if (!id || !row || !store.getUploadMeta(id)) return fail(res, 404, GONE);
+		const meta = id && row && store.getUploadMeta(id);
+		if (!meta) return fail(res, 404, GONE);
 		const mark = isObject(req.body) ? req.body.mark : null;
 		if (typeof mark !== 'string' || mark.length > 500) return fail(res, 400, 'Неверный формат');
 		if (action === 'delete') store.deleteSample(id, row, mark.trim());
-		else store.restoreSample(id, row);
+		else {
+			store.restoreSample(id, row);
+			// архивные номеров не получают, у них номер не снимаем
+			if (meta.current) store.releaseTakenNumber(id, mark.trim());
+		}
 		res.json({ sampleCount: countSamples(id, await loadWorkbook(id)) });
 	});
 }
 
-// Прошлый анализ, выбранный лаборантом для сравнения: значения той пробы по снимку настроек её загрузки.
+// Прошлый анализ, выбранный специалистом для сравнения: значения той пробы по снимку настроек её загрузки.
 // Загрузку удалили или пробы в ней больше нет — null, отчёт печатается без сравнения
 const previousOf = async (ctx, sample) => {
 	const id = positiveInt(sample.compareUpload);

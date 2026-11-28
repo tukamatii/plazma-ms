@@ -219,7 +219,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 	});
 
 	// Новые строки из defaults попадают и в уже сохранённые элементы, один раз: метка в settings
-	// не даёт вернуть строку, которую лаборант потом удалил. Ячейку, которую уже читает другая
+	// не даёт вернуть строку, которую специалист потом удалил. Ячейку, которую уже читает другая
 	// строка, не дублируем. Снимки архивных загрузок не трогаем — с ними уходили их отчёты.
 	// Вторая метка — флаг «без данных не печатать в PDF» у этих строк: базы, где строки уже
 	// добавили без него (2.2.0-rc), получают его тоже один раз
@@ -317,7 +317,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 	// marks — маркировки проб нового файла: их правки и номера переезжают из предыдущей загрузки,
 	// новым маркировкам выдаются номера года year. Удалённые пробы не переходят: удаление действует
 	// только в своей загрузке. Предыдущая загрузка замораживает живые настройки: с ними уходили её отчёты
-	// first — номер, с которого лаборант начал файл: счёт года ставится на него до выдачи номеров
+	// first — номер, с которого специалист начал файл: счёт года ставится на него до выдачи номеров
 	const addUpload = ({ name, xlsx, marks = [], year = new Date().getFullYear(), first = null }) => transaction(() => {
 		const previous = currentUploadId();
 		const uploadedAt = new Date().toISOString();
@@ -407,6 +407,11 @@ const openStore = ({ dataDir, defaultsDir }) => {
 
 	const restoreSample = (uploadId, row) => db.prepare('DELETE FROM deleted_samples WHERE upload_id = ? AND row = ?').run(uploadId, row);
 
+	// Номер возвращённой пробы мог уйти другой при перенумерации: тогда он снимается,
+	// и при открытии текущей загрузки проба получит следующий номер счёта
+	const releaseTakenNumber = (uploadId, mark) => db.prepare(`DELETE FROM sample_numbers WHERE upload_id = ? AND mark = ?
+		AND number IN (SELECT number FROM sample_numbers WHERE upload_id = ? AND mark <> ?)`).run(uploadId, mark, uploadId, mark);
+
 	// Последняя загрузка не удаляется никогда: без неё нечего показывать
 	const prune = ({ keepDays, keepMb, now = Date.now() }) => {
 		const removed = transaction(() => {
@@ -449,6 +454,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		getDeleted,
 		deleteSample,
 		restoreSample,
+		releaseTakenNumber,
 		prune,
 		check: () => db.prepare('SELECT 1 AS ok').get().ok === 1,
 		close: () => db.close(),

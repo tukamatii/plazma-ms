@@ -83,6 +83,8 @@ test('раскладка: таблица сравнения переноситс
 	const kinds = pages.flat().map((b) => b.kind);
 	assert.equal(kinds.filter((k) => k === 'compare-row').length, elements.length);
 	assert.equal(kinds.filter((k) => k === 'compare-title').length, 1);
+	// строки в рамке как у основной таблицы: выше прежних 15 pt, чтобы влезла плашка значения
+	assert.ok(pages.flat().filter((b) => b.kind === 'compare-row').every((b) => b.h === 22));
 	for (const p of pages.filter((p) => p[0].kind.startsWith('compare-'))) assert.equal(p[0].kind, 'compare-head');
 	assert.ok(fits(pages));
 	assert.ok(kinds.indexOf('compare-title') > kinds.lastIndexOf('row'));

@@ -57,7 +57,7 @@ test('строки нитратов, добавленные в 2.2.0-rc без �
 	assert.equal(after.elements.length, 63);
 	assert.deepEqual(after.elements.filter((e) => e.optional === '1').map((e) => e.col), ['BN', 'BO', 'BP']);
 	assert.equal(after.elementsRev, s.elementsRev + 2);
-	// снятый лаборантом флаг не возвращается
+	// снятый специалистом флаг не возвращается
 	store.saveSettings({ elements: after.elements.map((e) => ({ ...e, optional: '' })), elementsRev: after.elementsRev });
 	store.close();
 	store = open(t, dataDir);
@@ -68,7 +68,7 @@ test('нитрат, нитрит и аммоний добавляются в с�
 	const dataDir = tempDir(t);
 	let store = openStore({ dataDir, defaultsDir });
 	const s = store.getSettings();
-	// база 2.1.0: строк нет, метки нет; нитрат лаборант уже завёл сам на BN4
+	// база 2.1.0: строк нет, метки нет; нитрат специалист уже завёл сам на BN4
 	const old = s.elements.filter((e) => !['BN', 'BO', 'BP'].includes(e.col));
 	old.push({ ...old[0], name: 'Нитраты свои', col: 'bn' });
 	store.saveSettings({ elements: old, elementsRev: s.elementsRev });
@@ -83,7 +83,7 @@ test('нитрат, нитрит и аммоний добавляются в с�
 	assert.deepEqual(elements.filter((e) => ['BN', 'BO', 'BP'].includes(e.col.toUpperCase())).map((e) => e.optional), ['1', '1', '1']);
 	assert.equal(elementsRev, s.elementsRev + 2);
 
-	// удалённую лаборантом строку не возвращаем
+	// удалённую специалистом строку не возвращаем
 	store.saveSettings({ elements: elements.filter((e) => e.col !== 'BO'), elementsRev });
 	store.close();
 	store = open(t, dataDir);
