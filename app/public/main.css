@@ -155,7 +155,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--amber); }
 .panel { display: grid; gap: 28px; }
 .step-last { border-bottom: 0; padding-bottom: 0; }
-.common-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.field > .number-input { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: inherit; }
 
 /* История: слева загрузки, справа пробы выбранной */
 .history { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 24px; align-items: start; }

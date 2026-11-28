@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { createSessions } = require('./lib/session');
 const { openStore, ConflictError } = require('./lib/db');
-const { buildSamples, findSamples, findSample, withEdits, sampleValues, sampleReport, toEdit } = require('./lib/samples');
+const { buildSamples, findSamples, findSample, withEdits, sampleValues, sampleReport, toEdit, reportYear } = require('./lib/samples');
 const { renderReport, renderReports } = require('./lib/pdf');
 
 const port = process.env.PORT || 3001;
@@ -217,6 +217,17 @@ app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
 	res.json(revs);
 });
 
+// Следующий номер отчёта года из даты отчёта. Правится, если номера ушли на ошибочную загрузку
+const counterOf = (year) => ({ year, next: store.getCounter()[year] ?? 1 });
+app.get('/api/counter', (req, res) => res.json(counterOf(reportYear(store.getSettings().common))));
+app.put('/api/counter', express.json(), (req, res) => {
+	const { year, next } = isObject(req.body) ? req.body : {};
+	const valid = Number.isInteger(year) && year >= 2000 && year <= 2099 && Number.isInteger(next) && next >= 1 && next <= 99999;
+	if (!valid) return fail(res, 400, 'Номер отчёта — целое число от 1 до 99999');
+	store.setCounter(year, next);
+	res.json(counterOf(year));
+});
+
 app.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -234,8 +245,9 @@ app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES })
 	try {
 		name = decodeURIComponent(req.get('x-file-name') || name);
 	} catch (e) {}
-	const marks = findSamples(workbook, store.getSettings().common).samples.map((s) => s.mark);
-	const upload = store.addUpload({ name, xlsx: body, marks });
+	const { common } = store.getSettings();
+	const marks = findSamples(workbook, common).samples.map((s) => s.mark);
+	const upload = store.addUpload({ name, xlsx: body, marks, year: reportYear(common) });
 	// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
 	cacheWorkbook(upload.id, Promise.resolve(workbook));
 	const removed = store.prune(history);
@@ -265,20 +277,29 @@ const uploadContext = async (req) => {
 	return { meta, settings, workbook: await loadWorkbook(id) };
 };
 const DELETED = 'Проба удалена. Верните её в списке удалённых';
+// Номера отчётов загрузки. Пробам текущей загрузки без номера (база из 2.1.0, сменилась
+// строка-шаблон) номер выдаётся здесь; архивные номеров не тратят
+const numbersOf = (ctx) => {
+	if (ctx.meta.current) {
+		const marks = findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => s.mark);
+		store.assignNumbers(ctx.meta.id, marks, reportYear(ctx.settings.common));
+	}
+	return store.getNumbers(ctx.meta.id);
+};
 const sampleOf = (ctx, rowParam) => {
 	const row = positiveInt(rowParam);
 	const sample = row && findSample(ctx.workbook, ctx.settings.common, row);
-	return sample ? withEdits(sample, store.getEdits(ctx.meta.id), store.getDeleted(ctx.meta.id)) : null;
+	return sample ? withEdits(sample, store.getEdits(ctx.meta.id), numbersOf(ctx), store.getDeleted(ctx.meta.id)) : null;
 };
 const includedSamples = (ctx) => {
-	const edits = store.getEdits(ctx.meta.id), deleted = store.getDeleted(ctx.meta.id);
-	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits, deleted)).filter((s) => s.include && !s.deleted);
+	const edits = store.getEdits(ctx.meta.id), numbers = numbersOf(ctx), deleted = store.getDeleted(ctx.meta.id);
+	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits, numbers, deleted)).filter((s) => s.include && !s.deleted);
 };
 
 app.get('/api/uploads/:id/samples', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
-	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id), store.getDeleted(ctx.meta.id));
+	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id), numbersOf(ctx), store.getDeleted(ctx.meta.id));
 	res.json({
 		upload: { ...ctx.meta, sampleCount: countSamples(ctx.meta.id, ctx.workbook) },
 		samples,
@@ -294,7 +315,8 @@ app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res)
 	if (!id || !store.getUploadMeta(id)) return fail(res, 404, GONE);
 	const edits = isObject(req.body) ? req.body.edits : null;
 	if (!Array.isArray(edits) || edits.length > 1000 || !edits.every(validEdit)) return fail(res, 400, 'Неверный формат правок');
-	store.saveEdits(id, edits.map(toEdit));
+	const numbers = store.getNumbers(id);
+	store.saveEdits(id, edits.map((e) => toEdit(e, numbers)));
 	res.status(204).end();
 });
 

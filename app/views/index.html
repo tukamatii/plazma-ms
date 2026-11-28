@@ -85,6 +85,15 @@
 						<label class="field"><span>Дата отчёта</span><input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг"></label>
 						<label class="field"><span>Дата анализа</span><input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг"></label>
 						<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
+						<label class="field">
+							<span>Следующий № отчёта</span>
+							<span class="number-input">
+								<input class="input mono" id="rep-next" v-model="counter.input" @change="saveCounter" inputmode="numeric"
+									:aria-invalid="counter.error ? 'true' : 'false'" :aria-describedby="counter.error ? 'rep-next-hint' : null">
+								<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
+							</span>
+							<span class="field-hint" id="rep-next-hint" v-if="counter.error">{{ counter.error }}</span>
+						</label>
 					</div>
 					<div class="archive" v-else role="group" aria-labelledby="archive-title">
 						<p id="archive-title">Пороги и общие поля для отчётов:</p>

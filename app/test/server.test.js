@@ -16,6 +16,8 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const USER = 'lab', PASSWORD = 'pw-test';
 // Тесты вокруг полуночи по Москве могут разойтись с сервером на день — это не баг имени
 const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
+// Номера отчётов без даты отчёта в настройках — текущего года по Москве
+const yy = today.slice(2, 4);
 
 const freePort = () => new Promise((resolve) => {
 	const srv = net.createServer().listen(0, '127.0.0.1', () => {
@@ -194,7 +196,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(body.settingsMode, 'live');
 		assert.equal(body.warning, null);
 		assert.deepEqual(body.samples[0], {
-			row: 7, mark: '1М23.11.2026 Клиент 1', number: '1М23.11.2026', zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
+			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
 			counts: body.samples[0].counts,
 		});
 	});
@@ -207,8 +209,17 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const ok = await s.json('PATCH', url, { body: { edits: [{ mark: '1М18.11.2026 Клиент 3', zakaz4ik: 'Иванов', obem: '300', include: true }] } });
 		assert.equal(ok.status, 204);
 		const sample = (await s.json('GET', url)).body.samples.find((x) => x.row === 9);
-		assert.deepEqual([sample.zakaz4ik, sample.obem, sample.number], ['Иванов', '300', '1М18.11.2026']);
+		assert.deepEqual([sample.zakaz4ik, sample.obem, sample.number], ['Иванов', '300', `003-${yy}`]);
 		assert.equal((await s.json('PATCH', '/api/uploads/999/samples', { body: { edits: [] } })).status, 404);
+	});
+
+	test('следующий номер отчёта: показ, поправка, валидация', async () => {
+		const year = Number(today.slice(0, 4));
+		assert.deepEqual((await s.json('GET', '/api/counter')).body, { year, next: 34 });
+		for (const bad of [{ year, next: 0 }, { year, next: 1.5 }, { year: 1999, next: 5 }, { next: 5 }, []]) {
+			assert.equal((await s.json('PUT', '/api/counter', { body: bad })).status, 400, JSON.stringify(bad));
+		}
+		assert.deepEqual((await s.json('PUT', '/api/counter', { body: { year, next: 34 } })).body, { year, next: 34 });
 	});
 
 	test('значения пробы и 404 на чужие строки', async () => {
@@ -289,8 +300,11 @@ describe('сервер: вход, защита, настройки, пробы, 
 	});
 
 	test('правки переходят в следующую загрузку, у предыдущей — снимок настроек', async () => {
-		const carried = (await s.json('GET', `/api/uploads/${second.id}/samples`)).body.samples.find((x) => x.row === 9);
-		assert.equal(carried.zakaz4ik, 'Иванов');
+		const samples = (await s.json('GET', `/api/uploads/${second.id}/samples`)).body.samples;
+		const carried = samples.find((x) => x.row === 9);
+		assert.deepEqual([carried.zakaz4ik, carried.number], ['Иванов', `003-${yy}`]);
+		assert.deepEqual(samples.slice(0, 2).map((x) => x.number), [`001-${yy}`, `001-${yy}`]);
+		assert.equal(samples.at(-1).number, `033-${yy}`);
 
 		const { body: settings } = await s.json('GET', '/api/settings');
 		await s.json('PUT', '/api/settings', { body: { common: { ...settings.common, pribor: 'Новый прибор' }, commonRev: settings.commonRev } });
@@ -393,7 +407,7 @@ describe('сервер: запуск, перенос данных, автооч�
 		const dataDir = tempDir();
 		const dia = require('../defaults/dia.json').slice(0, 10);
 		fs.writeFileSync(path.join(dataDir, 'dia.json'), JSON.stringify(dia));
-		fs.writeFileSync(path.join(dataDir, 'rep.json'), JSON.stringify({ date: '02.12.2026', pribor: 'Agilent', markPage: 'Results', markCol: 'A', markRow: '4' }));
+		fs.writeFileSync(path.join(dataDir, 'rep.json'), JSON.stringify({ number: '239-26', date: '02.12.2026', pribor: 'Agilent', markPage: 'Results', markCol: 'A', markRow: '4' }));
 		fs.writeFileSync(path.join(dataDir, 'upload.xlsx'), fixture);
 		fs.writeFileSync(path.join(dataDir, 'upload.json'), JSON.stringify({ name: 'Старый.xlsx', uploadedAt: '2026-11-20T10:00:00.000Z' }));
 		const s = await startServer({ dataDir });
@@ -403,7 +417,8 @@ describe('сервер: запуск, перенос данных, автооч�
 			assert.deepEqual([settings.elements.length, settings.common.pribor], [10, 'Agilent']);
 			const uploads = (await s.json('GET', '/api/uploads')).body.uploads;
 			assert.deepEqual(uploads.map((u) => [u.name, u.uploadedAt]), [['Старый.xlsx', '2026-11-20T10:00:00.000Z']]);
-			assert.equal((await s.json('GET', `/api/uploads/${uploads[0].id}/samples`)).body.samples.length, 33);
+			const { samples } = (await s.json('GET', `/api/uploads/${uploads[0].id}/samples`)).body;
+			assert.deepEqual([samples.length, samples[0].number, samples.at(-1).number], [33, '240-26', '272-26']);
 		} finally {
 			await s.stop();
 			fs.rmSync(dataDir, { recursive: true, force: true });
