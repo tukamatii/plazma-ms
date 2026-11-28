@@ -21,6 +21,8 @@ const charsToTags = (name) => String(name ?? '')
 const withId = (row) => ({ ...row, name: tagsToChars(row.name), _id: nextId++ });
 const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) });
 const json = (v) => JSON.stringify(v);
+// номер отчёта из поля: целое 1–99999 или null
+const reportNumber = (input) => (/^\s*\d{1,5}\s*$/.test(input) && Number(input) >= 1 ? Number(input) : null);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
 const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include', 'comment', 'compareUpload', 'compareMark'];
 // общие поля, которые правятся у архивной загрузки в режиме «на момент загрузки»
@@ -99,6 +101,8 @@ createApp({
 		showDeleted: false,
 		// следующий номер отчёта года; input — то, что в поле, сохраняется при уходе с него
 		counter: { year: 0, next: 0, input: '', error: '' },
+		// «Перенумеровать пробы с №» текущей загрузки
+		renumber: { input: '', error: '', busy: false },
 		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
 		sampleFields: {},
 		dirtyMarks: new Set(),
@@ -303,9 +307,8 @@ createApp({
 			Object.assign(this.counter, { year, next }, editing ? {} : { input: String(next), error: '' });
 		},
 		async saveCounter() {
-			const input = this.counter.input.trim();
-			const next = Number(input);
-			if (!/^\d+$/.test(input) || next < 1 || next > 99999) {
+			const next = reportNumber(this.counter.input);
+			if (!next) {
 				this.counter.error = 'Целое число от 1 до 99999';
 				return;
 			}
@@ -316,6 +319,32 @@ createApp({
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
 				this.counter.error = 'Не сохранено: ' + e.message;
+			}
+		},
+		async renumberSamples() {
+			const first = reportNumber(this.renumber.input);
+			if (!first) {
+				this.renumber.error = 'Целое число от 1 до 99999';
+				return;
+			}
+			this.renumber.error = '';
+			// как на сервере: одна маркировка — один номер, удалённые не нумеруются
+			const count = new Set(this.samples.map((s) => s.mark)).size;
+			const number = (n) => `${String(n).padStart(3, '0')}-${String(this.counter.year).slice(-2)}`;
+			if (!confirm(`Пробы этой загрузки получат номера с ${number(first)} по ${number(first + count - 1)}. `
+				+ 'Номера, поправленные вручную, тоже заменятся. Перенумеровать?')) return;
+			this.renumber.busy = true;
+			try {
+				if (!(await this.saveNow())) throw new Error('сначала нужно сохранить изменения: ' + this.save.error);
+				const range = await api('POST', `${this.uploadBase}/renumber`, { first });
+				this.renumber.input = '';
+				await this.loadSamples();
+				this.say(`Пробы перенумерованы с ${number(range.first)} по ${number(range.last)}`);
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.renumber.error = 'Не перенумеровано: ' + e.message;
+			} finally {
+				this.renumber.busy = false;
 			}
 		},
 		async uploadGone(message) {
@@ -729,6 +758,12 @@ createApp({
 				this.upload.error = `«${file.name}» больше 5 МБ. Удалите из книги картинки и лишние листы и загрузите снова`;
 				return;
 			}
+			const first = reportNumber(this.counter.input);
+			if (!first) {
+				this.counter.error = 'Целое число от 1 до 99999';
+				this.upload.error = 'Файл не загружен: первый № отчёта — целое число от 1 до 99999';
+				return;
+			}
 			this.upload.busy = true;
 			this.upload.name = file.name;
 			try {
@@ -736,6 +771,7 @@ createApp({
 				const data = await api('POST', '/api/uploads', new Blob([file], { type: XLSX_TYPE }), {
 					'Content-Type': XLSX_TYPE,
 					'X-File-Name': encodeURIComponent(file.name),
+					'X-First-Number': String(first),
 				});
 				this.applyUploads(await api('GET', '/api/uploads'));
 				await this.selectUpload(data.upload.id);

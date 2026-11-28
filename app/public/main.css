@@ -156,6 +156,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .panel { display: grid; gap: 28px; }
 .step-last { border-bottom: 0; padding-bottom: 0; }
 .field > .number-input { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: inherit; }
+.first-number .input, .renumber .input { width: 9ch; }
+.first-number { max-width: 420px; }
+.renumber { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.renumber > label { color: var(--ink-2); font-size: var(--fs-s); }
+.renumber .number-input { display: flex; align-items: center; gap: 6px; }
+.renumber .field-hint { flex-basis: 100%; }
 
 /* История: слева загрузки, справа пробы выбранной */
 .history { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 24px; align-items: start; }

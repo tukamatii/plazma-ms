@@ -281,6 +281,34 @@ test('номера отчётов: по порядку проб, закрепл�
 	assert.equal(store.getNumbers(d.id).get('M6'), '003-26');
 });
 
+test('первый номер при загрузке: новые маркировки с него, перенесённые сохраняют свой', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2'], year: 2026 });
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M2', 'M3', 'M4', 'M3'], year: 2026, first: 250 });
+	assert.deepEqual([...store.getNumbers(b.id)], [['M2', '002-26'], ['M3', '250-26'], ['M4', '251-26']]);
+	assert.equal(store.getCounter()[2026], 252);
+	const c = store.addUpload({ name: 'c.xlsx', xlsx: fixture, marks: ['M5'], year: 2026 });
+	assert.equal(store.getNumbers(c.id).get('M5'), '252-26');
+	store.addUpload({ name: 'd.xlsx', xlsx: fixture, marks: [], year: 2026, first: 400 });
+	assert.equal(store.getCounter()[2026], 400);
+	assert.equal(store.getNumbers(a.id).get('M1'), '001-26');
+});
+
+test('перенумерация: подряд с первого, ручные номера заменяются, удалённым номер не меняется', (t) => {
+	const store = open(t);
+	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2', 'M3'], year: 2026 });
+	store.saveEdits(id, [{ mark: 'M1', number: '999-26', zakaz4ik: 'Иванов' }]);
+	// M2 удалена: на сервер приходят только маркировки оставшихся проб
+	const range = store.renumberUpload(id, ['M3', 'M1'], 2026, 240);
+	assert.deepEqual(range, { first: 240, last: 241, next: 242 });
+	assert.deepEqual(Object.fromEntries(store.getNumbers(id)), { M1: '241-26', M2: '002-26', M3: '240-26' });
+	const edit = store.getEdits(id).get('M1');
+	assert.deepEqual([edit.number, edit.zakaz4ik], [null, 'Иванов']);
+	assert.equal(store.getCounter()[2026], 242);
+	assert.deepEqual(store.renumberUpload(id, [], 2026, 10), { first: 10, last: 9, next: 10 });
+	assert.equal(store.getCounter()[2026], 10);
+});
+
 test('схема 2 из 2.2.0-rc дополняется номерами, счёт продолжает номер из rep.json', (t) => {
 	const dataDir = tempDir(t);
 	const old = openStore({ dataDir, defaultsDir });

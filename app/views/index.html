@@ -117,6 +117,16 @@
 								<span class="field-hint" id="rep-next-hint" v-if="counter.error">{{ counter.error }}</span>
 							</label>
 						</div>
+						<form class="renumber" @submit.prevent="renumberSamples" v-if="samples.length">
+							<label for="renumber-from">Перенумеровать пробы с №</label>
+							<span class="number-input">
+								<input class="input mono" id="renumber-from" v-model="renumber.input" inputmode="numeric" placeholder="240"
+									:aria-invalid="renumber.error ? 'true' : 'false'" :aria-describedby="renumber.error ? 'renumber-hint' : null">
+								<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
+							</span>
+							<button class="btn" type="submit" :disabled="renumber.busy || !renumber.input.trim()">Перенумеровать</button>
+							<span class="field-hint" id="renumber-hint" v-if="renumber.error">{{ renumber.error }}</span>
+						</form>
 						<details class="pdf-head">
 							<summary>Шапка PDF: реквизиты лаборатории и заголовок</summary>
 							<div class="pdf-head-grid">
@@ -237,6 +247,16 @@
 		<div class="panel" role="tabpanel" id="panel-upload" aria-labelledby="tab-upload" v-show="tab === 'upload'">
 			<section class="step" aria-labelledby="step-excel">
 				<h2 id="step-excel">Файл Excel</h2>
+				<label class="field first-number">
+					<span>Первый № отчёта</span>
+					<span class="number-input">
+						<input class="input mono" id="up-first" v-model="counter.input" @change="saveCounter" inputmode="numeric"
+							:aria-invalid="counter.error ? 'true' : 'false'" aria-describedby="up-first-hint">
+						<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
+					</span>
+					<span class="field-hint" id="up-first-hint" v-if="counter.error">{{ counter.error }}</span>
+					<span class="hint" id="up-first-hint" v-else>Новые пробы файла получат номера с этого. Пробы из прошлой загрузки сохранят свои</span>
+				</label>
 				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
 					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
 					<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">

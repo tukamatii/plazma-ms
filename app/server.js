@@ -219,10 +219,12 @@ app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
 // Следующий номер отчёта года из даты отчёта. Правится, если номера ушли на ошибочную загрузку
 const counterOf = (year) => ({ year, next: store.getCounter()[year] ?? 1 });
 app.get('/api/counter', (req, res) => res.json(counterOf(reportYear(store.getSettings().common))));
+const NUMBER_TEXT = 'Номер отчёта — целое число от 1 до 99999';
+const validNumber = (n) => Number.isInteger(n) && n >= 1 && n <= 99999;
 app.put('/api/counter', express.json(), (req, res) => {
 	const { year, next } = isObject(req.body) ? req.body : {};
-	const valid = Number.isInteger(year) && year >= 2000 && year <= 2099 && Number.isInteger(next) && next >= 1 && next <= 99999;
-	if (!valid) return fail(res, 400, 'Номер отчёта — целое число от 1 до 99999');
+	const valid = Number.isInteger(year) && year >= 2000 && year <= 2099 && validNumber(next);
+	if (!valid) return fail(res, 400, NUMBER_TEXT);
 	store.setCounter(year, next);
 	res.json(counterOf(year));
 });
@@ -233,6 +235,10 @@ const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res) => {
 	const body = req.body;
 	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return fail(res, 400, 'Нужен файл Excel в формате .xlsx');
+	// «Первый № отчёта» со вкладки загрузки: новые пробы файла нумеруются с него
+	const firstHeader = req.get('x-first-number');
+	const first = firstHeader === undefined ? null : /^\d+$/.test(firstHeader) ? Number(firstHeader) : NaN;
+	if (first !== null && !validNumber(first)) return fail(res, 400, NUMBER_TEXT);
 	const workbook = new ExcelJS.Workbook();
 	try {
 		if (!(await checkZipSizes(body))) return fail(res, 400, 'Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
@@ -256,7 +262,7 @@ app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES })
 			console.error('labels', e.message);
 		}
 	}
-	const upload = store.addUpload({ name, xlsx: body, marks, year: reportYear(common) });
+	const upload = store.addUpload({ name, xlsx: body, marks, year: reportYear(common), first });
 	// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
 	cacheWorkbook(upload.id, Promise.resolve(workbook));
 	const removed = store.prune(history);
@@ -335,6 +341,20 @@ app.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) =
 	}
 	if (!saved) return fail(res, 404, GONE);
 	res.json({ rev: saved });
+});
+
+// Номера текущей загрузки заново: неудалённые пробы по порядку строк, с first
+app.post('/api/uploads/:id/renumber', express.json({ limit: '10kb' }), async (req, res) => {
+	const first = isObject(req.body) ? req.body.first : undefined;
+	if (!validNumber(first)) return fail(res, 400, NUMBER_TEXT);
+	const id = positiveInt(req.params.id);
+	const meta = id && store.getUploadMeta(id);
+	if (!meta) return fail(res, 404, GONE);
+	if (!meta.current) return fail(res, 409, 'Перенумеровать можно только текущую загрузку');
+	const { common } = store.getSettings();
+	const deleted = store.getDeleted(id);
+	const marks = findSamples(await loadWorkbook(id), common).samples.filter((s) => deleted.get(s.row) !== s.mark).map((s) => s.mark);
+	res.json(store.renumberUpload(id, marks, reportYear(common), first));
 });
 
 const validEdit = (e) => isObject(e) && typeof e.mark === 'string' && e.mark.trim() !== '' && e.mark.length <= 500;
