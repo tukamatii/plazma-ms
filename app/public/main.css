@@ -245,6 +245,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .card-line .field { flex: 1 1 220px; }
 .card-line .hint, .card-line .error { flex-basis: 100%; }
 .card-values { border-top: 1px solid var(--rule); padding-top: 8px; }
+.element-problems { display: grid; gap: 6px; padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); font-size: var(--fs-s); }
+.element-problems p, .element-problems ul { margin: 0; }
+.element-problems ul { padding-left: 18px; }
+.legend { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; color: var(--ink-2); font-size: var(--fs-s); }
+.legend dt { font-weight: 500; color: var(--ink); }
+.legend dd { margin: 0; }
 .card-body { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); color: var(--ink); }
 .dates-check { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--ink); font-size: var(--fs-s); }
@@ -311,6 +317,8 @@ textarea.input { resize: vertical; line-height: 1.4; }
 @media (max-width: 520px) {
 	.report-grid { grid-template-columns: minmax(0, 1fr); }
 	.card-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+	.legend { grid-template-columns: minmax(0, 1fr); }
+	.legend dd { margin-bottom: 4px; }
 	.card-label { min-width: 0; flex-basis: 100%; }
 	.common-grid { grid-template-columns: minmax(0, 1fr); }
 	.span-2 { grid-column: auto; }

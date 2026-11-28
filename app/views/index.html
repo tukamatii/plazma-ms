@@ -366,7 +366,8 @@
 			<div class="register-head">
 				<h2 id="elements-title">Элементы и пороги <span class="count">{{ elementCount }}</span></h2>
 				<p class="hint">Общие для всех проб. Порядок строк — порядок в отчёте. Тяните строку за значок ⋮⋮ или встаньте на него клавишей Tab и нажимайте Alt+↑/↓.
-					Серым под ячейкой — подпись столбца в загруженном Excel. Пустой «Мин» — только верхний предел.</p>
+					Серым под ячейкой — подпись столбца в загруженном Excel. Пустой «Мин» — только верхний предел.
+					Правки сразу меняют отчёты текущей загрузки и архивов, открытых в режиме «текущие».</p>
 				<div class="register-tools">
 					<button class="btn" type="button" @click="exportElements">Скачать пороги (JSON)</button>
 					<label class="btn file-btn">Загрузить из JSON
@@ -419,9 +420,9 @@
 									:aria-invalid="isDigits(item.digits) ? 'false' : 'true'" :title="isDigits(item.digits) ? '' : 'Целое от 1 до 15 или пусто'"></td>
 								<td><input class="cell w-unit" :id="'unit-' + item._id" v-model="item.unit" :aria-label="'Единица измерения, ' + plain(item.name)"></td>
 								<td><input class="cell mono w-num" :id="'min-' + item._id" v-model="item.min" :aria-label="'Минимум, ' + plain(item.name)" inputmode="decimal"
-									:aria-invalid="isNum(item.min) ? 'false' : 'true'" :title="isNum(item.min) ? 'Пусто — только верхний предел' : 'Минимум должен быть числом или пустым'"></td>
+									:aria-invalid="rangeBad(item) || !isNum(item.min) ? 'true' : 'false'" :title="isNum(item.min) ? 'Пусто — только верхний предел' : 'Минимум должен быть числом или пустым'"></td>
 								<td><input class="cell mono w-num" :id="'max-' + item._id" v-model="item.max" :aria-label="'Максимум, ' + plain(item.name)" inputmode="decimal"
-									:aria-invalid="isNum(item.max) ? 'false' : 'true'" :title="isNum(item.max) ? '' : 'Максимум должен быть числом'"></td>
+									:aria-invalid="rangeBad(item) || !isNum(item.max) || !String(item.max ?? '').trim() ? 'true' : 'false'" :title="String(item.max ?? '').trim() ? '' : 'Нужен максимум'"></td>
 								<td><input class="cell mono w-ocean" :id="'ocean-' + item._id" v-model="item.ocean" :aria-label="'Значение в океане, ' + plain(item.name)"></td>
 								<td><input class="cell mono w-gap" :id="'margin-' + item._id" v-model="item.margin" :aria-label="'Отступ, ' + plain(item.name)" inputmode="numeric"
 									:aria-invalid="isNum(item.margin) ? 'false' : 'true'" :title="isNum(item.margin) ? '' : 'Отступ должен быть числом от 0 до 300'"></td>
@@ -447,6 +448,21 @@
 					</tfoot>
 				</table>
 			</div>
+			<div class="element-problems" v-if="elementProblems.list.length" role="region" aria-label="Ошибки в порогах">
+				<p><b>Проверьте пороги — в отчётах эти элементы печатаются как «ошибка в настройках»:</b></p>
+				<ul>
+					<li v-for="p in elementProblems.list" :key="p.id"><button class="link-btn" type="button" @click="focusProblem(p)">{{ p.name }}</button>: {{ p.text }}</li>
+				</ul>
+				<p class="hint" v-if="elementProblems.more">и ещё {{ elementProblems.more }}</p>
+			</div>
+			<dl class="legend">
+				<dt>Строка</dt><dd>строка-шаблон в Excel, а не строка пробы: для пробы в строке N значение читается из строки N</dd>
+				<dt>Множитель</dt><dd>на него умножается значение из ячейки; пусто — 1</dd>
+				<dt>Знач. цифр</dt><dd>до скольких значащих цифр округлять значение; пусто — 3 знака после запятой</dd>
+				<dt>Мин, Макс</dt><dd>рекомендуемый диапазон; пустой «Мин» — только верхний предел</dd>
+				<dt>Океан</dt><dd>содержание в природной морской воде, печатается для сравнения</dd>
+				<dt>Отступ</dt><dd>пустое место после строки в PDF, в пунктах (0–300)</dd>
+			</dl>
 		</section>
 	</main>
 

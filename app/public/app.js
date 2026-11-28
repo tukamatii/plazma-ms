@@ -4,6 +4,8 @@ const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const SAVE_DELAY_MS = 800;
 const RETRY_S = [5, 15, 30];
 const TOAST_MS = 7000;
+// уведомление с «Вернуть» дольше: до кнопки ещё надо добраться, с клавиатуры — тем более
+const TOAST_UNDO_MS = 20000;
 let nextId = 1;
 
 // В настройках и в PDF формулы записаны тегами: SO<sub>4</sub><sup>2-</sup>.
@@ -249,6 +251,14 @@ createApp({
 				else owners[number] = s.mark;
 			}
 			return problems;
+		},
+		elementProblems() {
+			const all = this.arrDiagram.filter((d) => d.kind !== 'section')
+				.map((d) => ({ d, problems: this.rowProblems(d) })).filter((x) => x.problems.length)
+				.map(({ d, problems }) => ({
+					id: d._id, name: this.plain(d.name) || 'без названия', text: problems.map((p) => p.text).join(', '), field: problems[0].field,
+				}));
+			return { list: all.slice(0, 10), more: Math.max(all.length - 10, 0) };
 		},
 		allOpen() {
 			return this.visibleSamples.length > 0 && this.visibleSamples.every((s) => this.openRows.has(s.row));
@@ -569,6 +579,28 @@ createApp({
 
 		chipKind(status) {
 			return { ok: 'ok', high: 'warn', low: 'warn', below: 'quiet', nodata: 'empty' }[status] || 'bad';
+		},
+		rangeBad(item) {
+			const min = String(item.min ?? '').trim(), max = String(item.max ?? '').trim();
+			return !!min && !!max && NUMBER.test(min) && NUMBER.test(max) && Number(min.replace(',', '.')) > Number(max.replace(',', '.'));
+		},
+		// то, из-за чего отчёт напишет «ошибка в настройках» (те же условия, что computeDia), и пустой столбец
+		// field — id поля строки, куда ведёт ссылка из списка ошибок
+		rowProblems(item) {
+			const problems = [];
+			const add = (field, text) => problems.push({ field, text });
+			if (!String(item.col ?? '').trim()) add('col', 'нужен столбец');
+			if (!String(item.max ?? '').trim()) add('max', 'нужен максимум');
+			else if (!this.isNum(item.max)) add('max', 'максимум — не число');
+			if (!this.isNum(item.min)) add('min', 'минимум — не число');
+			if (this.rangeBad(item)) add('min', 'минимум больше максимума');
+			if (!this.isNum(item.factor)) add('factor', 'множитель — не число');
+			if (!this.isDigits(item.digits)) add('digits', 'знач. цифр — целое от 1 до 15 или пусто');
+			if (!this.isNum(item.margin)) add('margin', 'отступ — число от 0 до 300');
+			return problems;
+		},
+		focusProblem(p) {
+			document.getElementById(p.field + '-' + p.id)?.focus();
 		},
 		isNum(v) {
 			return v === '' || v == null || NUMBER.test(String(v));
@@ -975,8 +1007,9 @@ createApp({
 			if (!name) return;
 			const last = this.arrDiagram[this.arrDiagram.length - 1] || {};
 			this.arrDiagram.push(withId({
-				name, page: last.page || 'Results', col: 'B', row: '4', factor: '1',
-				unit: last.unit || 'мг/л', min: '0', max: '1000', ocean: '', margin: '0', digits: '', kind: '', optional: '',
+				// столбец и максимум пустые: до настройки элемент — «ошибка настроек», а не чужие числа из B4
+				name, page: last.page || 'Results', col: '', row: last.row || '4', factor: '1',
+				unit: last.unit || 'мг/л', min: '0', max: '', ocean: '', margin: '0', digits: '', kind: '', optional: '',
 			}));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
@@ -1012,6 +1045,8 @@ createApp({
 				if (!Array.isArray(list) || !list.length || list.length > 500 || !list.every((d) => d && typeof d === 'object' && typeof d.name === 'string')) {
 					throw new Error('нужен список элементов, как в «Скачать пороги»');
 				}
+				const now = this.arrDiagram.length;
+				if (!confirm(`Заменить все ${now} строк порогов на ${list.length} из файла «${file.name}»?`)) return;
 				const before = this.arrDiagram;
 				this.arrDiagram = list.map((d) => withId(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v == null ? '' : String(v)]))));
 				this.showToast(`Загружено строк: ${list.length}`, () => {
@@ -1035,13 +1070,14 @@ createApp({
 		showToast(text, undo) {
 			clearTimeout(this.toastTimer);
 			this.toast = { text, undo };
-			this.toastTimer = setTimeout(() => (this.toast = null), TOAST_MS);
+			this.toastTimer = setTimeout(() => (this.toast = null), undo ? TOAST_UNDO_MS : TOAST_MS);
+			if (undo) this.say(text + '. Вернуть можно кнопкой во всплывающем сообщении внизу страницы');
 		},
 		pauseToast() {
 			clearTimeout(this.toastTimer);
 		},
 		resumeToast() {
-			if (this.toast) this.toastTimer = setTimeout(() => (this.toast = null), TOAST_MS);
+			if (this.toast) this.toastTimer = setTimeout(() => (this.toast = null), this.toast.undo ? TOAST_UNDO_MS : TOAST_MS);
 		},
 
 		moveRow(from, to) {
