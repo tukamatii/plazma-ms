@@ -184,6 +184,8 @@ app.get('/api/settings', (req, res) => res.json({ ...store.getSettings(), header
 const CONFLICT_TEXT = {
 	elements: 'Элементы изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
 	common: 'Общие поля изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
+	archiveCommon: 'Общие поля этой загрузки изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
+	current: 'Это текущая загрузка: её общие поля правятся над списком проб',
 };
 const validPart = (value, rev, check) => value === undefined || (check(value) && Number.isInteger(rev));
 const MARK_FIELDS = ['markPage', 'markCol', 'markRow'];
@@ -315,7 +317,24 @@ app.get('/api/uploads/:id/samples', async (req, res) => {
 		snapshotCommon: ctx.settings.mode === 'snapshot' ? ctx.settings.common : null,
 		// для вкладки «Элементы и пороги»: она правит живые настройки
 		labels: columnLabels(ctx.workbook, store.getSettings().elements),
+		snapshotRev: ctx.settings.mode === 'snapshot' ? ctx.settings.commonRev : null,
 	});
+});
+
+// Дата отчёта, дата анализа и прибор архива — в его снимке; текущие поля и другие загрузки не меняются
+app.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) => {
+	const id = positiveInt(req.params.id);
+	const { common, rev } = isObject(req.body) ? req.body : {};
+	if (!isObject(common) || !Number.isInteger(rev) || rev < 0) return fail(res, 400, 'Неверный формат общих полей');
+	let saved;
+	try {
+		saved = id && store.saveSnapshotCommon(id, common, rev);
+	} catch (e) {
+		if (e instanceof ConflictError) return res.status(409).json({ message: CONFLICT_TEXT[e.part], conflict: e.part });
+		throw e;
+	}
+	if (!saved) return fail(res, 404, GONE);
+	res.json({ rev: saved });
 });
 
 const validEdit = (e) => isObject(e) && typeof e.mark === 'string' && e.mark.trim() !== '' && e.mark.length <= 500;

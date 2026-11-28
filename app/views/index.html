@@ -142,9 +142,12 @@
 							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot')"> на момент загрузки</label>
 							<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current')"> текущие</label>
 						</div>
-						<p class="hint" v-if="sampleData && sampleData.snapshotCommon">
-							Дата отчёта {{ sampleData.snapshotCommon.date || '—' }}, дата анализа {{ sampleData.snapshotCommon.dataAnalize || '—' }}, прибор {{ sampleData.snapshotCommon.pribor || '—' }}
-						</p>
+						<div class="report-grid common-grid" v-if="archiveView" role="group" aria-label="Общие данные отчётов этой загрузки">
+							<label class="field"><span>Дата отчёта</span><input class="input" id="arch-date" :value="archiveView.date" @input="archive.common.date = $event.target.value" :disabled="settingsMode === 'current'" placeholder="дд.мм.гггг"></label>
+							<label class="field"><span>Дата анализа</span><input class="input" id="arch-analysed" :value="archiveView.dataAnalize" @input="archive.common.dataAnalize = $event.target.value" :disabled="settingsMode === 'current'" placeholder="дд.мм.гггг"></label>
+							<label class="field"><span>Прибор</span><input class="input" id="arch-device" :value="archiveView.pribor" @input="archive.common.pribor = $event.target.value" :disabled="settingsMode === 'current'"></label>
+						</div>
+						<p class="hint" v-if="settingsMode === 'current'">Текущие общие поля — правятся у текущей загрузки</p>
 					</div>
 
 					<p class="warning" v-if="warningText" role="alert">{{ warningText }}</p>

@@ -10,6 +10,9 @@
 С 2.2.0-rc.4 `/api/logout` выходит только на этом устройстве:
 [005 api.md](../../005-device-logout/contracts/api.md).
 
+С 2.2.0-rc.6 общие поля архива правятся через `PUT /api/uploads/:id/common`:
+[009 api.md](../../009-archive-common-fields/contracts/api.md).
+
 Удаляются: `GET /api/state`, `PUT /api/settings` (старая форма), `PUT /api/excel`,
 `GET /api/pdf`.
 

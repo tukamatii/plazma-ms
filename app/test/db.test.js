@@ -205,6 +205,30 @@ test('снимок: предыдущая загрузка замораживае
 	assert.equal(store.settingsFor(b.id, 'snapshot').mode, 'live');
 });
 
+test('снимок: общие поля архива правятся только у него', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture });
+	const c = store.addUpload({ name: 'c.xlsx', xlsx: fixture });
+	const before = store.settingsFor(a.id);
+	assert.equal(before.commonRev, 0);
+
+	const rev = store.saveSnapshotCommon(a.id, { date: '25.11.2026', dataAnalize: '21.11.2026', pribor: 'x'.repeat(600), markRow: '9', extra: 1 }, 0);
+	assert.equal(rev, 1);
+	const after = store.settingsFor(a.id);
+	assert.deepEqual(after.common, { ...before.common, date: '25.11.2026', dataAnalize: '21.11.2026', pribor: 'x'.repeat(500) });
+	assert.deepEqual(after.elements, before.elements);
+	assert.equal(after.commonRev, 1);
+	assert.deepEqual(store.settingsFor(b.id).common, before.common);
+	assert.deepEqual(store.getSettings().common, before.common);
+	assert.equal(store.settingsFor(a.id, 'current').common.pribor, before.common.pribor);
+
+	assert.throws(() => store.saveSnapshotCommon(a.id, { pribor: 'другой' }, 0), (e) => e instanceof ConflictError && e.part === 'archiveCommon');
+	assert.equal(store.settingsFor(a.id).common.pribor, 'x'.repeat(500));
+	assert.throws(() => store.saveSnapshotCommon(c.id, { pribor: 'другой' }, 0), (e) => e instanceof ConflictError && e.part === 'current');
+	assert.equal(store.saveSnapshotCommon(999, { pribor: 'другой' }, 0), null);
+});
+
 test('автоочистка: по сроку и объёму, текущая остаётся, файл уменьшается', (t) => {
 	const dataDir = tempDir(t);
 	const store = open(t, dataDir);
