@@ -4,6 +4,7 @@ const JSZip = require('jszip');
 const path = require('path');
 const fs = require('fs');
 const { createSessions } = require('./lib/session');
+const { startList, switcher } = require('./lib/apps');
 const { openStore, ConflictError } = require('./lib/db');
 const {
 	buildSamples, findSamples, findSample, withEdits, sampleValues, pairPrevious, columnLabels, labelChanges, sampleReport, toEdit, reportYear,
@@ -134,14 +135,22 @@ app.get('/healthz', (req, res) => {
 		res.status(503).type('text/plain').send('data unavailable');
 	}
 });
-// без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
-app.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 
-// root, а не абсолютный путь: send отказывает в пути с папкой на точку (dotfiles), а проверять
-// надо только имя файла, не то, где лежит приложение
-const VIEWS = { root: path.join(__dirname, 'views') };
-app.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect('/') : res.sendFile('login.html', VIEWS)));
-app.get('/', (req, res) => (sessions.fromRequest(req) ? res.sendFile('index.html', VIEWS) : res.redirect('/login')));
+// Морская вода живёт под /sea/, рядом будут другие анализы: её страницы, данные и оформление —
+// в своём роутере с теми же строгими путями, на корне — стартовая страница и переадресации
+const BASE = '/sea';
+const sea = express.Router({ caseSensitive: true, strict: true });
+
+// без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
+sea.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
+
+// Страницы читаются один раз при старте: в них подставляется список анализов из lib/apps.js
+const view = (name) => fs.readFileSync(path.join(__dirname, 'views', name), 'utf8');
+const START_PAGE = view('start.html').replace('<!-- apps -->', startList());
+const INDEX_PAGE = view('index.html').replace('<!-- apps -->', switcher('sea'));
+const LOGIN_PAGE = view('login.html');
+sea.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect(BASE + '/') : res.type('html').send(LOGIN_PAGE)));
+sea.get('/', (req, res) => (sessions.fromRequest(req) ? res.type('html').send(INDEX_PAGE) : res.redirect(BASE + '/login')));
 
 // Изменяющие запросы — только со своей страницы: cookie SameSite=Strict, JSON/xlsx вместо форм
 // (браузер не пошлёт их с чужого сайта без preflight) и точная проверка Origin
@@ -153,14 +162,14 @@ const sameOrigin = (req, origin) => {
 		return false;
 	}
 };
-app.use('/api', (req, res, next) => {
+sea.use('/api', (req, res, next) => {
 	if (req.method === 'GET') return next();
 	const origin = req.get('origin');
 	if (origin && !sameOrigin(req, origin)) return fail(res, 403, 'Запрос с чужого сайта');
 	next();
 });
 
-app.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
+sea.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
 	const { user, password } = isObject(req.body) ? req.body : {};
 	if (typeof user !== 'string' || typeof password !== 'string' || !sessions.checkCredentials(user, password)) {
 		await new Promise((r) => setTimeout(r, 400));
@@ -171,7 +180,7 @@ app.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
 });
 
 // Выход только этого браузера; до проверки сессии, чтобы с истёкшей cookie тоже уйти без ошибки
-app.post('/api/logout', (req, res) => {
+sea.post('/api/logout', (req, res) => {
 	sessions.revoke(req);
 	sessions.clearCookie(res);
 	res.status(204).end();
@@ -182,8 +191,8 @@ const PDF_PATH = /\/pdf$/;
 const SESSION_PAGE = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Сессия закончилась</title>'
 	+ '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
 	+ '<body style="font-family: sans-serif; padding: 32px; line-height: 1.5"><h1 style="font-size: 20px">Сессия закончилась</h1>'
-	+ '<p>Войдите снова и откройте PDF ещё раз: <a href="/login">войти</a>.</p></body></html>';
-app.use('/api', (req, res, next) => {
+	+ '<p>Войдите снова и откройте PDF ещё раз: <a href="' + BASE + '/login">войти</a>.</p></body></html>';
+sea.use('/api', (req, res, next) => {
 	if (sessions.fromRequest(req)) return next();
 	if (req.method === 'GET' && PDF_PATH.test(req.path)) return res.status(401).type('html').send(SESSION_PAGE);
 	fail(res, 401, 'Сессия закончилась, войдите снова');
@@ -191,7 +200,7 @@ app.use('/api', (req, res, next) => {
 
 // headerDefaults — что печатается в шапке PDF, пока поля реквизитов пусты
 const headerDefaults = { header: DEFAULT_HEADER.join('\n'), title: DEFAULT_TITLE };
-app.get('/api/settings', (req, res) => res.json({ ...store.getSettings(), headerDefaults }));
+sea.get('/api/settings', (req, res) => res.json({ ...store.getSettings(), headerDefaults }));
 
 const CONFLICT_TEXT = {
 	elements: 'Элементы изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
@@ -201,7 +210,7 @@ const CONFLICT_TEXT = {
 };
 const validPart = (value, rev, check) => value === undefined || (check(value) && Number.isInteger(rev));
 const MARK_FIELDS = ['markPage', 'markCol', 'markRow'];
-app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
+sea.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
 	const body = isObject(req.body) ? req.body : {};
 	const { common, commonRev, elements, elementsRev } = body;
 	const valid = validPart(common, commonRev, isObject)
@@ -230,10 +239,10 @@ app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
 
 // Следующий номер отчёта года из даты отчёта. Правится, если номера ушли на ошибочную загрузку
 const counterOf = (year) => ({ year, next: store.getCounter()[year] ?? 1 });
-app.get('/api/counter', (req, res) => res.json(counterOf(reportYear(store.getSettings().common))));
+sea.get('/api/counter', (req, res) => res.json(counterOf(reportYear(store.getSettings().common))));
 const NUMBER_TEXT = 'Номер отчёта — целое число от 1 до 99999';
 const validNumber = (n) => Number.isInteger(n) && n >= 1 && n <= 99999;
-app.put('/api/counter', express.json(), (req, res) => {
+sea.put('/api/counter', express.json(), (req, res) => {
 	const { year, next } = isObject(req.body) ? req.body : {};
 	const valid = Number.isInteger(year) && year >= 2000 && year <= 2099 && validNumber(next);
 	if (!valid) return fail(res, 400, NUMBER_TEXT);
@@ -241,10 +250,10 @@ app.put('/api/counter', express.json(), (req, res) => {
 	res.json(counterOf(year));
 });
 
-app.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
+sea.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res) => {
+sea.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res) => {
 	const body = req.body;
 	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return fail(res, 400, 'Нужен файл Excel в формате .xlsx');
 	// «Первый № отчёта» со вкладки загрузки: новые пробы файла нумеруются с него
@@ -282,7 +291,7 @@ app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES })
 	res.status(201).json({ upload, removed, labelChanges: changes });
 });
 
-app.delete('/api/uploads/:id', (req, res) => {
+sea.delete('/api/uploads/:id', (req, res) => {
 	const id = positiveInt(req.params.id);
 	try {
 		if (!id || !store.deleteUpload(id)) return fail(res, 404, 'Такой загрузки нет');
@@ -323,7 +332,7 @@ const includedSamples = (ctx) => {
 	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits, numbers, deleted)).filter((s) => s.include && !s.deleted);
 };
 
-app.get('/api/uploads/:id/samples', async (req, res) => {
+sea.get('/api/uploads/:id/samples', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
 	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id), numbersOf(ctx), store.getDeleted(ctx.meta.id));
@@ -340,7 +349,7 @@ app.get('/api/uploads/:id/samples', async (req, res) => {
 });
 
 // Дата отчёта, дата анализа и прибор архива — в его снимке; текущие поля и другие загрузки не меняются
-app.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) => {
+sea.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) => {
 	const id = positiveInt(req.params.id);
 	const { common, rev } = isObject(req.body) ? req.body : {};
 	if (!isObject(common) || !Number.isInteger(rev) || rev < 0) return fail(res, 400, 'Неверный формат общих полей');
@@ -356,7 +365,7 @@ app.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) =
 });
 
 // Уже выданные номера диапазона — для предупреждения перед загрузкой и перенумерацией
-app.get('/api/numbers/taken', (req, res) => {
+sea.get('/api/numbers/taken', (req, res) => {
 	const int = (v) => (/^\d{1,5}$/.test(String(v ?? '')) ? Number(v) : null);
 	const year = int(req.query.year), from = int(req.query.from), to = int(req.query.to);
 	const exclude = req.query.exclude === undefined ? null : positiveInt(req.query.exclude);
@@ -366,7 +375,7 @@ app.get('/api/numbers/taken', (req, res) => {
 });
 
 // Номера текущей загрузки заново: неудалённые пробы по порядку строк, с first
-app.post('/api/uploads/:id/renumber', express.json({ limit: '10kb' }), async (req, res) => {
+sea.post('/api/uploads/:id/renumber', express.json({ limit: '10kb' }), async (req, res) => {
 	const first = isObject(req.body) ? req.body.first : undefined;
 	if (!validNumber(first)) return fail(res, 400, NUMBER_TEXT);
 	const id = positiveInt(req.params.id);
@@ -380,7 +389,7 @@ app.post('/api/uploads/:id/renumber', express.json({ limit: '10kb' }), async (re
 });
 
 const validEdit = (e) => isObject(e) && typeof e.mark === 'string' && e.mark.trim() !== '' && e.mark.length <= 500;
-app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res) => {
+sea.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res) => {
 	const id = positiveInt(req.params.id);
 	if (!id || !store.getUploadMeta(id)) return fail(res, 404, GONE);
 	const edits = isObject(req.body) ? req.body.edits : null;
@@ -392,7 +401,7 @@ app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res)
 
 // Удаление скрывает пробу только в этой загрузке; маркировка — та, что видел специалист
 for (const action of ['delete', 'restore']) {
-	app.post(`/api/uploads/:id/samples/:row/${action}`, express.json({ limit: '10kb' }), async (req, res) => {
+	sea.post(`/api/uploads/:id/samples/:row/${action}`, express.json({ limit: '10kb' }), async (req, res) => {
 		const id = positiveInt(req.params.id), row = positiveInt(req.params.row);
 		const meta = id && row && store.getUploadMeta(id);
 		if (!meta) return fail(res, 404, GONE);
@@ -422,7 +431,7 @@ const previousOf = async (ctx, sample) => {
 	return { uploadId: id, mark: prev.mark, number: prev.number, dateOtb: prev.dateOtb, values: sampleValues(workbook, settings, prev.row) };
 };
 
-app.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
+sea.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
 	const sample = sampleOf(ctx, req.params.row);
@@ -451,7 +460,7 @@ const baseName = (meta) => meta.name.replace(/\.xlsx$/i, '');
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
 const reportName = (name, day = today()) => `${day}_ДЗ_${name}`;
 
-app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
+sea.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return failText(res, 404, GONE);
 	const sample = sampleOf(ctx, req.params.row);
@@ -468,7 +477,7 @@ app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	}
 });
 
-app.get('/api/uploads/:id/pdf', async (req, res) => {
+sea.get('/api/uploads/:id/pdf', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return failText(res, 404, GONE);
 	const samples = includedSamples(ctx);
@@ -499,7 +508,7 @@ const uniqueNames = () => {
 	};
 };
 
-app.get('/api/uploads/:id/zip', async (req, res) => {
+sea.get('/api/uploads/:id/zip', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return failText(res, 404, GONE);
 	const samples = includedSamples(ctx);
@@ -523,14 +532,22 @@ app.get('/api/uploads/:id/zip', async (req, res) => {
 	}
 });
 
-app.use('/api', (req, res) => fail(res, 404, 'Нет такого адреса'));
+sea.use('/api', (req, res) => fail(res, 404, 'Нет такого адреса'));
 
-app.use((err, req, res, next) => {
+sea.use((err, req, res, next) => {
 	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/uploads' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
 	if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
 	console.error(err);
 	if (PDF_PATH.test(req.path)) return failText(res, 500, 'Ошибка на сервере, PDF не собран. Закройте окно и попробуйте ещё раз');
 	fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');
 });
+
+app.get('/', (req, res) => res.type('html').send(START_PAGE));
+// старые закладки и /sea без слеша: относительные адреса страницы считаются от /sea/
+app.get('/login', (req, res) => res.redirect(BASE + '/login'));
+app.get(BASE, (req, res) => res.redirect(BASE + '/'));
+app.use(BASE, sea);
+// вкладка, открытая до переезда, шлёт запросы по старым адресам
+app.use('/api', (req, res) => fail(res, 410, 'Приложение переехало. Обновите страницу'));
 
 app.listen(port, () => console.log('Working on', port));

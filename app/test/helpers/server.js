@@ -15,6 +15,8 @@ const USER = 'lab', PASSWORD = 'pw-test';
 const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
 // Номера отчётов без даты отчёта в настройках — текущего года по Москве
 const yy = today.slice(2, 4);
+// приложение морской воды живёт под /sea; request с { root: true } ходит от корня сайта
+const APP = '/sea';
 
 const freePort = () => new Promise((resolve) => {
 	const srv = net.createServer().listen(0, '127.0.0.1', () => {
@@ -56,9 +58,9 @@ const startServer = async ({ dataDir = tempDir(), env = {} } = {}) => {
 		await new Promise((r) => setTimeout(r, 100));
 	}
 	let cookie = '';
-	const request = (method, url, { body, headers = {}, auth = true } = {}) => {
+	const request = (method, url, { body, headers = {}, auth = true, root = false } = {}) => {
 		const isBuffer = Buffer.isBuffer(body);
-		return fetch(base + url, {
+		return fetch(base + (root ? '' : APP) + url, {
 			method,
 			redirect: 'manual',
 			headers: {
@@ -95,4 +97,4 @@ const fixtureWith = async (edit) => {
 	return Buffer.from(await workbook.xlsx.writeBuffer());
 };
 
-module.exports = { root, fixture, XLSX, USER, PASSWORD, today, yy, tempDir, freePort, runServer, startServer, fixtureWith };
+module.exports = { root, APP, fixture, XLSX, USER, PASSWORD, today, yy, tempDir, freePort, runServer, startServer, fixtureWith };

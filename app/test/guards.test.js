@@ -245,12 +245,12 @@ describe('защита: источник запроса, cookie, лимиты', 
 		const s = server();
 		fs.chmodSync(s.dataDir, 0o500);
 		try {
-			const res = await s.request('GET', '/healthz');
+			const res = await s.request('GET', '/healthz', { root: true });
 			assert.deepEqual([res.status, await res.text()], [503, 'data unavailable']);
 		} finally {
 			fs.chmodSync(s.dataDir, 0o700);
 		}
-		assert.equal((await s.request('GET', '/healthz')).status, 200);
+		assert.equal((await s.request('GET', '/healthz', { root: true })).status, 200);
 	});
 });
 

@@ -285,7 +285,7 @@ createApp({
 			return w ? WARNINGS[w].replace('{sheet}', this.common.markPage) : '';
 		},
 		uploadBase() {
-			return `/api/uploads/${this.uploadId}`;
+			return `api/uploads/${this.uploadId}`;
 		},
 		settingsQuery() {
 			return 'settings=' + this.settingsMode;
@@ -294,7 +294,7 @@ createApp({
 
 	async mounted() {
 		try {
-			const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+			const [settings, uploads] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/uploads')]);
 			this.applySettings(settings);
 			this.applyUploads(uploads);
 			const params = new URLSearchParams(location.search);
@@ -309,7 +309,7 @@ createApp({
 			this.$watch(() => json(this.archive.common), () => this.dirtyArchive && this.scheduleSave());
 			this.$watch(() => `${this.common.date}|${this.common.dataAnalize}`, () => (this.datesToCheck = false));
 		} catch (e) {
-			if (e instanceof AuthError) return location.replace('/login');
+			if (e instanceof AuthError) return location.replace('login');
 			this.save.state = 'error';
 			this.save.error = 'не удалось загрузить данные (' + e.message + '), обновите страницу';
 		}
@@ -328,6 +328,17 @@ createApp({
 		});
 		onApiOk = () => (this.sessionExpired = false);
 		window.addEventListener('hashchange', () => (this.tab = tabFromHash()));
+		// переключатель анализов в шапке (<details>): закрывается щелчком мимо и Escape
+		document.addEventListener('click', (e) => {
+			const apps = document.getElementById('apps');
+			if (apps?.open && !apps.contains(e.target)) apps.open = false;
+		});
+		document.addEventListener('keydown', (e) => {
+			const apps = document.getElementById('apps');
+			if (e.key !== 'Escape' || !apps?.open) return;
+			apps.open = false;
+			apps.querySelector('summary').focus();
+		});
 		// файл, брошенный мимо зоны загрузки, браузер иначе откроет вместо страницы
 		const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
 		window.addEventListener('dragover', (e) => isFileDrag(e) && e.preventDefault());
@@ -379,7 +390,7 @@ createApp({
 		// «Обновить данные» после конфликта: значения с сервера без перезагрузки страницы
 		async reloadData() {
 			try {
-				const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+				const [settings, uploads] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/uploads')]);
 				this.applySettings(settings);
 				this.applyUploads(uploads);
 				this.archive = { id: null, common: {}, rev: 0, saved: '' };
@@ -401,7 +412,7 @@ createApp({
 			}
 			let data;
 			try {
-				data = await api('GET', `/api/uploads/${id}/samples?${this.settingsQuery}`);
+				data = await api('GET', `api/uploads/${id}/samples?${this.settingsQuery}`);
 			} catch (e) {
 				if (e.status === 404) return this.uploadGone(e.message);
 				throw e;
@@ -419,7 +430,7 @@ createApp({
 			this.sampleData = data;
 		},
 		async loadCounter() {
-			const { year, next } = await api('GET', '/api/counter');
+			const { year, next } = await api('GET', 'api/counter');
 			const editing = this.counter.input !== String(this.counter.next) && year === this.counter.year;
 			Object.assign(this.counter, { year, next }, editing ? {} : { input: String(next), error: '' });
 		},
@@ -457,7 +468,7 @@ createApp({
 		async takenWarning(from, to, exclude = null) {
 			try {
 				const q = `year=${this.counter.year}&from=${from}&to=${Math.min(to, 99999)}` + (exclude ? `&exclude=${exclude}` : '');
-				const { count, taken } = await api('GET', '/api/numbers/taken?' + q);
+				const { count, taken } = await api('GET', 'api/numbers/taken?' + q);
 				if (!count) return '';
 				const list = taken.map((t) => `${t.number} (${t.name}, ${this.formatTime(t.uploadedAt)})`).join(', ');
 				return `Внимание: ${count === 1 ? 'номер уже выдавался' : 'номера уже выдавались'} — ${list}${count > taken.length ? ` и ещё ${count - taken.length}` : ''}. Клиенты получат повторяющиеся номера отчётов.`;
@@ -467,7 +478,7 @@ createApp({
 		},
 		async uploadGone(message) {
 			this.showToast(message);
-			this.applyUploads(await api('GET', '/api/uploads'));
+			this.applyUploads(await api('GET', 'api/uploads'));
 			this.uploadId = this.uploads.length ? this.uploads[0].id : null;
 			this.settingsMode = 'snapshot';
 			this.updateUrl();
@@ -476,7 +487,7 @@ createApp({
 		async refresh() {
 			if (!this.loaded || this.dirty) return;
 			try {
-				const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+				const [settings, uploads] = await Promise.all([api('GET', 'api/settings'), api('GET', 'api/uploads')]);
 				if (this.dirty) return;
 				if (settings.commonRev !== this.commonRev || settings.elementsRev !== this.elementsRev) this.applySettings(settings);
 				this.applyUploads(uploads);
@@ -542,8 +553,8 @@ createApp({
 			const upload = this.selectedUpload;
 			if (!upload || !confirm(`Удалить загрузку «${upload.name}» вместе с правками её проб?`)) return;
 			try {
-				await api('DELETE', `/api/uploads/${upload.id}`);
-				this.applyUploads(await api('GET', '/api/uploads'));
+				await api('DELETE', `api/uploads/${upload.id}`);
+				this.applyUploads(await api('GET', 'api/uploads'));
 				this.say(`Загрузка ${upload.name} удалена`);
 				await this.selectUpload(this.uploads[0].id);
 				this.focusUploadTitle();
@@ -563,7 +574,7 @@ createApp({
 			const uploadId = this.uploadId, visibleIndex = this.visibleSamples.indexOf(sample);
 			const label = sample.mark || 'стр. ' + sample.row;
 			try {
-				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/delete`, { mark: sample.mark });
+				const { sampleCount } = await api('POST', `api/uploads/${uploadId}/samples/${sample.row}/delete`, { mark: sample.mark });
 				this.setSampleCount(uploadId, sampleCount);
 				this.markDeleted(uploadId, sample, true);
 				// соседняя карточка из видимых под фильтром; нет её — поиск или «Показать удалённые»
@@ -581,7 +592,7 @@ createApp({
 		async restoreSample(sample, uploadId = this.uploadId) {
 			const label = sample.mark || 'стр. ' + sample.row;
 			try {
-				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/restore`, { mark: sample.mark });
+				const { sampleCount } = await api('POST', `api/uploads/${uploadId}/samples/${sample.row}/restore`, { mark: sample.mark });
 				this.setSampleCount(uploadId, sampleCount);
 				if (this.markDeleted(uploadId, sample, false)) {
 					nextTick(() => (document.getElementById('open-' + sample.row) || document.getElementById('toggle-deleted'))?.focus());
@@ -750,7 +761,7 @@ createApp({
 				let conflict = null;
 				if (body.common || body.elements) {
 					try {
-						const revs = await api('PUT', '/api/settings', body);
+						const revs = await api('PUT', 'api/settings', body);
 						this.commonRev = revs.commonRev;
 						this.elementsRev = revs.elementsRev;
 						if (body.common) this.saved.common = commonJson;
@@ -762,11 +773,11 @@ createApp({
 				}
 				if (sent.size) {
 					const edits = [...sent.keys()].map((mark) => ({ mark, ...this.sampleFields[mark] }));
-					await api('PATCH', `/api/uploads/${uploadId}/samples`, { edits });
+					await api('PATCH', `api/uploads/${uploadId}/samples`, { edits });
 					for (const [mark, sentJson] of sent) if (json(this.sampleFields[mark]) === sentJson) this.dirtyMarks.delete(mark);
 				}
 				if (archive) {
-					const { rev } = await api('PUT', `/api/uploads/${archive.id}/common`, { common: JSON.parse(archiveJson), rev: archive.rev });
+					const { rev } = await api('PUT', `api/uploads/${archive.id}/common`, { common: JSON.parse(archiveJson), rev: archive.rev });
 					archive.rev = rev;
 					archive.saved = archiveJson;
 				}
@@ -774,7 +785,7 @@ createApp({
 				// пороги и поиск проб меняют список и итоги; поиск проб — ещё и число проб текущей загрузки.
 				// Правки уже на сервере: сбой перечитывания не делает их несохранёнными
 				if (body.common || body.elements) await this.loadSamples();
-				if (body.common) await api('GET', '/api/uploads').then((data) => this.applyUploads(data)).catch(() => {});
+				if (body.common) await api('GET', 'api/uploads').then((data) => this.applyUploads(data)).catch(() => {});
 			})()
 				.then(() => {
 					this.save.retry = 0;
@@ -848,7 +859,8 @@ createApp({
 					this.pdf.error = 'PDF не открыт: изменения не сохранились (' + this.save.error + ')';
 					return;
 				}
-				if (win) win.location.replace(`${url}?${this.settingsQuery}&v=${Date.now()}`);
+				// адрес страницы относительный, а новое окно — about:blank: считаем от адреса этой страницы
+				if (win) win.location.replace(new URL(`${url}?${this.settingsQuery}&v=${Date.now()}`, location.href).href);
 				else this.pdf.error = 'Браузер заблокировал новое окно. Разрешите всплывающие окна для этого сайта';
 			} finally {
 				this.pdf.busy = '';
@@ -907,7 +919,7 @@ createApp({
 			this.compare.loading = true;
 			this.compare.error = '';
 			try {
-				const data = await api('GET', `/api/uploads/${id}/samples?settings=snapshot`);
+				const data = await api('GET', `api/uploads/${id}/samples?settings=snapshot`);
 				if (this.compare.uploadId === id) this.compare.samples = data.samples;
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
@@ -995,7 +1007,7 @@ createApp({
 			const worker = async () => {
 				for (let s = queue.shift(); s; s = queue.shift()) {
 					try {
-						const data = await api('GET', `/api/uploads/${uploadId}/samples/${s.row}/values?${query}`);
+						const data = await api('GET', `api/uploads/${uploadId}/samples/${s.row}/values?${query}`);
 						if (uploadId !== this.uploadId) return;
 						this.cardValues[s.row] = { loading: false, error: '', rows: data.values, previous: data.previous, compareMissing: data.compareMissing };
 					} catch (e) {
@@ -1048,12 +1060,12 @@ createApp({
 			this.upload.name = file.name;
 			try {
 				if (!(await this.saveNow())) throw new Error('сначала нужно сохранить изменения: ' + this.save.error);
-				const data = await api('POST', '/api/uploads', new Blob([file], { type: XLSX_TYPE }), {
+				const data = await api('POST', 'api/uploads', new Blob([file], { type: XLSX_TYPE }), {
 					'Content-Type': XLSX_TYPE,
 					'X-File-Name': encodeURIComponent(file.name),
 					...(changed ? { 'X-First-Number': String(first) } : {}),
 				}, LONG_TIMEOUT_MS);
-				this.applyUploads(await api('GET', '/api/uploads'));
+				this.applyUploads(await api('GET', 'api/uploads'));
 				await this.selectUpload(data.upload.id);
 				// счёт ушёл за выданные номера: поле показывает его, а не введённое
 				this.counter.input = String(this.counter.next);
@@ -1186,8 +1198,8 @@ createApp({
 
 		async logout() {
 			if (!(await this.saveNow()) && !confirm(`Правки не сохранены (${this.save.error}). Всё равно выйти?`)) return;
-			await api('POST', '/api/logout').catch(() => {});
-			location.replace('/login');
+			await api('POST', 'api/logout').catch(() => {});
+			location.replace('login');
 		},
 	},
 }).mount('#app');
