@@ -565,6 +565,15 @@ describe('сервер: первый номер при загрузке и пе�
 		else assert.equal(back.number, removed.number);
 		assert.equal(new Set((await samplesOf(current.id)).map((x) => x.number)).size, marks.length + 1);
 
+		const issued = (await s.json('GET', `/api/numbers/taken?year=${year}&from=250&to=99999`)).body;
+		assert.equal(issued.taken[0].number, numbered(250));
+		assert.ok(issued.count > 0);
+		// 240…249 — только у самой текущей загрузки (архив начинается с 250): без неё повторов нет
+		assert.equal((await s.json('GET', `/api/numbers/taken?year=${year}&from=240&to=249`)).body.count, 10);
+		assert.equal((await s.json('GET', `/api/numbers/taken?year=${year}&from=240&to=249&exclude=${current.id}`)).body.count, 0);
+		for (const q of ['year=1999&from=1&to=2', `year=${year}&from=5&to=1`, `year=${year}&from=0&to=1`, `year=${year}&from=1`, `year=${year}&from=1&to=2&exclude=x`]) {
+			assert.equal((await s.json('GET', '/api/numbers/taken?' + q)).status, 400, q);
+		}
 		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).body.message, 'Перенумеровать можно только текущую загрузку');
 		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).status, 409);
 		assert.equal((await s.json('POST', '/api/uploads/999/renumber', { body: { first: 1 } })).status, 404);

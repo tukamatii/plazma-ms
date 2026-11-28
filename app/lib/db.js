@@ -311,6 +311,24 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return { first, last: next - 1, next };
 	});
 
+	// Выданные номера года year в диапазоне from…to, кроме загрузки exclude: перед загрузкой с другим
+	// первым номером и перед перенумерацией, чтобы клиенты не получили повторы. Номер — с последней загрузкой
+	const takenNumbers = (year, from, to, exclude = null) => {
+		const rows = db.prepare(`SELECT n.number, max(u.id) AS uploadId FROM sample_numbers n JOIN uploads u ON u.id = n.upload_id
+			WHERE n.number LIKE ? AND u.id IS NOT ?
+				AND CAST(substr(n.number, 1, instr(n.number, '-') - 1) AS INTEGER) BETWEEN ? AND ?
+			GROUP BY n.number ORDER BY CAST(substr(n.number, 1, instr(n.number, '-') - 1) AS INTEGER)`)
+			.all('%-' + String(year).slice(-2), exclude, from, to);
+		const meta = db.prepare('SELECT name, uploaded_at FROM uploads WHERE id = ?');
+		return {
+			count: rows.length,
+			taken: rows.slice(0, 3).map((r) => {
+				const u = meta.get(r.uploadId);
+				return { number: r.number, uploadId: r.uploadId, name: u.name, uploadedAt: u.uploaded_at };
+			}),
+		};
+	};
+
 	const getNumbers = (uploadId) => new Map(db.prepare('SELECT mark, number FROM sample_numbers WHERE upload_id = ?').all(uploadId)
 		.map((r) => [r.mark, r.number]));
 
@@ -442,6 +460,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		setSampleCount,
 		assignNumbers,
 		renumberUpload,
+		takenNumbers,
 		getNumbers,
 		getCounter,
 		setCounter,

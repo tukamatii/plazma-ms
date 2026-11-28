@@ -103,6 +103,8 @@ createApp({
 		counter: { year: 0, next: 0, input: '', error: '' },
 		// «Перенумеровать пробы с №» текущей загрузки
 		renumber: { input: '', error: '', busy: false },
+		// даты отчёта и анализа перешли от прошлой загрузки: подсвечены, пока их не поправят или не подтвердят
+		datesToCheck: false,
 		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
 		sampleFields: {},
 		dirtyMarks: new Set(),
@@ -201,6 +203,25 @@ createApp({
 		labels() {
 			return (this.sampleData && this.sampleData.labels) || {};
 		},
+		// откуда год номера: из даты отчёта или сегодняшний; дата прошлого года — повод проверить
+		yearInfo() {
+			const now = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).slice(0, 4));
+			const fromDate = /(\d{4})\s*$/.test(String(this.common.date ?? ''));
+			const year = this.counter.year || now;
+			return { yy: String(year).slice(-2), fromDate, date: this.common.date, year, now, mismatch: fromDate && year !== now };
+		},
+		// ручной номер: вид 240-26 и не тот же, что у другой маркировки загрузки
+		numberProblems() {
+			const problems = {}, owners = {};
+			for (const s of this.samples) {
+				const number = String(this.sampleFields[s.mark]?.number ?? '').trim();
+				if (!number || problems[s.mark]) continue;
+				if (!/^\d{3,5}-\d{2}$/.test(number)) problems[s.mark] = 'Нужен номер вида 240-26';
+				else if (owners[number] && owners[number] !== s.mark) problems[s.mark] = 'Такой номер у пробы ' + owners[number];
+				else owners[number] = s.mark;
+			}
+			return problems;
+		},
 		allOpen() {
 			return this.visibleSamples.length > 0 && this.visibleSamples.every((s) => this.openRows.has(s.row));
 		},
@@ -244,6 +265,7 @@ createApp({
 			await nextTick();
 			this.$watch(() => [json(this.common), this.elementsJson], () => this.dirtySettings && this.scheduleSave());
 			this.$watch(() => json(this.archive.common), () => this.dirtyArchive && this.scheduleSave());
+			this.$watch(() => [this.common.date, this.common.dataAnalize], () => (this.datesToCheck = false));
 		} catch (e) {
 			if (e instanceof AuthError) return location.replace('/login');
 			this.save.state = 'error';
@@ -334,8 +356,9 @@ createApp({
 			// как на сервере: одна маркировка — один номер, удалённые не нумеруются
 			const count = new Set(this.samples.map((s) => s.mark)).size;
 			const number = (n) => `${String(n).padStart(3, '0')}-${String(this.counter.year).slice(-2)}`;
+			const taken = await this.takenWarning(first, first + count - 1, this.uploadId);
 			if (!confirm(`Пробы этой загрузки получат номера с ${number(first)} по ${number(first + count - 1)}. `
-				+ 'Номера, поправленные вручную, тоже заменятся. Перенумеровать?')) return;
+				+ 'Номера, поправленные вручную, тоже заменятся.' + (taken ? '\n\n' + taken : '') + '\n\nПеренумеровать?')) return;
 			this.renumber.busy = true;
 			try {
 				if (!(await this.saveNow())) throw new Error('сначала нужно сохранить изменения: ' + this.save.error);
@@ -348,6 +371,18 @@ createApp({
 				this.renumber.error = 'Не перенумеровано: ' + e.message;
 			} finally {
 				this.renumber.busy = false;
+			}
+		},
+		// Текст о уже выданных номерах диапазона или '' — если повторов нет или проверить не удалось
+		async takenWarning(from, to, exclude = null) {
+			try {
+				const q = `year=${this.counter.year}&from=${from}&to=${Math.min(to, 99999)}` + (exclude ? `&exclude=${exclude}` : '');
+				const { count, taken } = await api('GET', '/api/numbers/taken?' + q);
+				if (!count) return '';
+				const list = taken.map((t) => `${t.number} (${t.name}, ${this.formatTime(t.uploadedAt)})`).join(', ');
+				return `Внимание: ${count === 1 ? 'номер уже выдавался' : 'номера уже выдавались'} — ${list}${count > taken.length ? ` и ещё ${count - taken.length}` : ''}. Клиенты получат повторяющиеся номера отчётов.`;
+			} catch (e) {
+				return '';
 			}
 		},
 		async uploadGone(message) {
@@ -816,6 +851,11 @@ createApp({
 				return;
 			}
 			this.counter.error = '';
+			if (changed) {
+				const taken = await this.takenWarning(first, 99999);
+				if (taken && !confirm(taken + '\n\nВсё равно загрузить файл с первым № ' + first + '?')) return;
+			}
+			const hadUploads = this.uploads.length > 0;
 			this.upload.busy = true;
 			this.upload.name = file.name;
 			try {
@@ -829,6 +869,7 @@ createApp({
 				await this.selectUpload(data.upload.id);
 				// счёт ушёл за выданные номера: поле показывает его, а не введённое
 				this.counter.input = String(this.counter.next);
+				this.datesToCheck = hadUploads;
 				this.upload.labelChanges = data.labelChanges || [];
 				this.setTab('history');
 				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`
