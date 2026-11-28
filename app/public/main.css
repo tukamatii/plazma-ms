@@ -134,13 +134,17 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 .toast:empty { display: none; }
 .toast {
-	position: fixed; left: 50%; transform: translateX(-50%);
+	/* по ширине содержимого, но на телефоне — до краёв с отступом 16 px */
+	position: fixed; left: 16px; right: 16px; width: fit-content; margin-inline: auto;
 	bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 20;
 	display: flex; align-items: center; gap: 12px;
-	max-width: calc(100% - 32px); padding: 8px 8px 8px 16px;
+	padding: 8px 8px 8px 16px;
 	background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: var(--shadow-float);
 }
 .toast .btn { color: var(--bg); }
+.toast :focus-visible { outline-color: var(--bg); }
+/* липкая шапка не закрывает поле, в которое ушёл фокус */
+html { scroll-padding-top: 80px; }
 .toast .btn:hover { border-color: color-mix(in srgb, var(--bg) 40%, transparent); color: var(--bg); }
 
 /* Вкладки «История», «Новая загрузка», «Элементы и пороги» */
@@ -317,6 +321,10 @@ textarea.input { resize: vertical; line-height: 1.4; }
 @media (max-width: 520px) {
 	.report-grid { grid-template-columns: minmax(0, 1fr); }
 	.card-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+	/* меньше 16 px iPhone увеличивает страницу при фокусе в поле */
+	.input, .cell, select.input, textarea.input { font-size: 16px; }
+	.tabs { flex-wrap: wrap; overflow-x: visible; }
+	.tab { padding: 8px 10px; }
 	.legend { grid-template-columns: minmax(0, 1fr); }
 	.legend dd { margin-bottom: 4px; }
 	.card-label { min-width: 0; flex-basis: 100%; }

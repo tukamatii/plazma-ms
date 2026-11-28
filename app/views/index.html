@@ -38,7 +38,7 @@
 		<p class="conflict" v-if="save.conflict" role="alert">{{ conflictText }}
 			<button class="btn" type="button" @click="reloadData">Обновить данные</button></p>
 
-		<div class="tabs" role="tablist" aria-label="Разделы" @keydown.left.prevent="switchTab(-1)" @keydown.right.prevent="switchTab(1)">
+		<div class="tabs" role="tablist" aria-label="Разделы" @keydown.left.prevent="switchTab(-1)" @keydown.right.prevent="switchTab(1)" @keydown.home.prevent="goTab(0)" @keydown.end.prevent="goTab(-1)">
 			<button class="tab" type="button" role="tab" id="tab-history" aria-controls="panel-history" ref="tab-history"
 				:aria-selected="tab === 'history' ? 'true' : 'false'" :tabindex="tab === 'history' ? 0 : -1" @click="setTab('history')">
 				История <span class="count" v-if="uploads.length">{{ uploads.length }}</span>
@@ -76,7 +76,7 @@
 				<section class="upload-view" aria-labelledby="upload-title" v-if="selectedUpload">
 					<div class="upload-head">
 						<div>
-							<h2 id="upload-title">{{ selectedUpload.name }}</h2>
+							<h2 id="upload-title" tabindex="-1">{{ selectedUpload.name }}</h2>
 							<p class="hint">{{ selectedUpload.current ? 'Текущая загрузка' : 'Архив' }}, {{ formatTime(selectedUpload.uploadedAt) }}</p>
 						</div>
 						<button v-if="isArchive" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить загрузку</button>
@@ -119,8 +119,8 @@
 									:aria-invalid="renumber.error ? 'true' : 'false'" :aria-describedby="renumber.error ? 'renumber-hint' : null">
 								<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
 							</span>
-							<button class="btn" type="submit" :disabled="renumber.busy || !renumber.input.trim()">Перенумеровать</button>
-							<span class="field-hint" id="renumber-hint" v-if="renumber.error">{{ renumber.error }}</span>
+							<button class="btn" type="submit" :disabled="!renumber.input.trim()" :aria-disabled="renumber.busy ? 'true' : 'false'">Перенумеровать</button>
+							<span class="field-hint" id="renumber-hint" role="alert" v-if="renumber.error">{{ renumber.error }}</span>
 						</form>
 						<details class="pdf-head">
 							<summary>Шапка PDF: реквизиты лаборатории и заголовок</summary>
@@ -169,10 +169,10 @@
 					<p class="error" v-if="loadError" role="alert">{{ loadError }} <button class="btn btn-ghost" type="button" @click="retryLoad">Повторить</button></p>
 					<p class="hint" v-else-if="!sampleData">Читаю файл…</p>
 					<div class="pdf-row" v-if="samples.length">
-						<button class="btn btn-primary" type="button" :disabled="!includedCount || !!pdf.busy" @click="openAllPdf">
+						<button class="btn btn-primary" type="button" :disabled="!includedCount" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="openAllPdf">
 							{{ pdf.busy === 'all' ? 'Собираю PDF…' : 'Все в один PDF (' + includedCount + ')' }}
 						</button>
-						<button class="btn" type="button" :disabled="!includedCount || !!pdf.busy" @click="downloadZip">
+						<button class="btn" type="button" :disabled="!includedCount" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="downloadZip">
 							{{ pdf.busy === 'zip' ? 'Собираю архив…' : 'Скачать ZIP (' + includedCount + ')' }}
 						</button>
 						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для выгрузки' }}</span>
@@ -209,7 +209,7 @@
 								<div class="card-actions">
 									<button class="btn btn-ghost" type="button" :aria-expanded="openRows.has(s.row) ? 'true' : 'false'" :aria-controls="'values-' + s.row"
 										@click="toggleValues(s)" :aria-label="(openRows.has(s.row) ? 'Скрыть значения, ' : 'Все значения, ') + s.mark">{{ openRows.has(s.row) ? 'Скрыть значения' : 'Все значения' }}</button>
-									<button class="btn btn-ghost" type="button" :disabled="!!pdf.busy" @click="openSamplePdf(s)" :aria-label="'PDF, ' + s.mark">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
+									<button class="btn btn-ghost" type="button" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="openSamplePdf(s)" :aria-label="'PDF, ' + s.mark">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
 									<button class="btn btn-ghost del" type="button" :id="'del-' + s.row" @click="deleteSample(s)" :aria-label="'Удалить пробу ' + (s.mark || 'стр. ' + s.row)" title="Удалить пробу">✕</button>
 								</div>
 							</div>
@@ -220,7 +220,7 @@
 										<label :for="'num-' + s.row">№ отчёта</label>
 										<input class="input mono" :id="'num-' + s.row" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'№ отчёта, ' + s.mark"
 											:aria-invalid="numberProblems[s.mark] ? 'true' : 'false'" :aria-describedby="numberProblems[s.mark] ? 'num-hint-' + s.row : null">
-										<span class="field-hint" :id="'num-hint-' + s.row" v-if="numberProblems[s.mark]">{{ numberProblems[s.mark] }}</span>
+										<span class="field-hint" :id="'num-hint-' + s.row" role="alert" v-if="numberProblems[s.mark]">{{ numberProblems[s.mark] }}</span>
 									</div>
 									<label class="field"><span>Заказчик</span><input class="input" v-model="sampleFields[s.mark].zakaz4ik" @input="touchSample(s.mark)" :aria-label="'Заказчик, ' + s.mark"></label>
 									<label class="field"><span>Дата отбора</span><input class="input mono" v-model="sampleFields[s.mark].dateOtb" @input="touchSample(s.mark)" placeholder="дд.мм.гггг" :aria-label="'Дата отбора, ' + s.mark"></label>
