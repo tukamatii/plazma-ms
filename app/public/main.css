@@ -253,7 +253,11 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 	.report-grid { grid-template-columns: minmax(0, 1fr); }
 	.common-grid { grid-template-columns: minmax(0, 1fr); }
 	.span-2 { grid-column: auto; }
-	.brand span { display: none; }
+	/* две кнопки выхода и статус не помещаются рядом с названием: остаётся логотип, а если и так тесно — перенос */
+	.brand div { display: none; }
+	.topbar-in { flex-wrap: wrap; gap: 8px; }
+	.topbar-right { margin-left: auto; }
+	.topbar .btn-ghost { padding: 0 10px; }
 	.save-state { font-size: var(--fs-xs); white-space: normal; text-align: right; }
 	.add { flex-direction: column; }
 }

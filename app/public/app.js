@@ -638,5 +638,11 @@ createApp({
 			await api('POST', '/api/logout').catch(() => {});
 			location.replace('/login');
 		},
+		async logoutAll() {
+			if (!confirm('Выйти на всех устройствах? На других компьютерах и телефонах тоже придётся войти заново.')) return;
+			await this.saveNow();
+			await api('POST', '/api/logout-all').catch(() => {});
+			location.replace('/login');
+		},
 	},
 }).mount('#app');

@@ -1,6 +1,7 @@
 // Сессия без хранилища: cookie = base64url(JSON {u, iat, exp}) + "." + HMAC.
 // Ключ подписи включает пароль, поэтому смена пароля завершает все сессии.
-// «Выйти» записывает notBefore в файл: все токены, выданные раньше, перестают действовать.
+// В файле два способа отзыва: notBefore («выйти везде») отклоняет все токены, выданные раньше;
+// revoked («выйти») — подписи отдельных токенов до их истечения, потом запись уже не нужна.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -18,9 +19,19 @@ const createSessions = ({ user, password, secret, secure = true, revokeFile }) =
 	const cookieRe = new RegExp(`(?:^|;\\s*)${cookieName}=([^;]+)`);
 
 	let notBefore = 0;
+	let revoked = new Map();
 	try {
-		notBefore = JSON.parse(fs.readFileSync(revokeFile, 'utf8')).notBefore || 0;
+		const saved = JSON.parse(fs.readFileSync(revokeFile, 'utf8'));
+		notBefore = saved.notBefore || 0;
+		revoked = new Map(Object.entries(saved.revoked || {}));
 	} catch (e) {}
+
+	const save = () => {
+		const now = Date.now();
+		for (const [sig, exp] of revoked) if (!(exp > now)) revoked.delete(sig);
+		fs.writeFileSync(revokeFile + '.tmp', JSON.stringify({ notBefore, revoked: Object.fromEntries(revoked) }));
+		fs.renameSync(revokeFile + '.tmp', revokeFile);
+	};
 
 	const issue = () => {
 		const now = Date.now();
@@ -28,15 +39,20 @@ const createSessions = ({ user, password, secret, secure = true, revokeFile }) =
 		return payload + '.' + sign(payload);
 	};
 
+	// данные действительного токена или null
 	const verify = (token) => {
 		const parts = String(token || '').split('.');
-		if (parts.length !== 2 || !safeEqual(parts[1], sign(parts[0]))) return false;
+		if (parts.length !== 2 || !safeEqual(parts[1], sign(parts[0])) || revoked.has(parts[1])) return null;
 		try {
 			const data = JSON.parse(Buffer.from(parts[0], 'base64url').toString());
-			return data.u === user && data.exp > Date.now() && data.iat >= notBefore;
+			return data.u === user && data.exp > Date.now() && data.iat >= notBefore ? { sig: parts[1], exp: data.exp } : null;
 		} catch (e) {
-			return false;
+			return null;
 		}
+	};
+	const fromCookie = (req) => {
+		const m = cookieRe.exec(req.headers.cookie || '');
+		return m ? verify(m[1]) : null;
 	};
 
 	const cookieAttrs = `Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
@@ -44,16 +60,18 @@ const createSessions = ({ user, password, secret, secure = true, revokeFile }) =
 	return {
 		// & без короткого замыкания: время ответа не зависит от того, совпал ли логин
 		checkCredentials: (u, p) => (safeEqual(u, user) & safeEqual(p, password)) === 1,
-		fromRequest: (req) => {
-			const m = cookieRe.exec(req.headers.cookie || '');
-			return m ? verify(m[1]) : false;
-		},
+		fromRequest: (req) => fromCookie(req) !== null,
 		setCookie: (res) => res.append('Set-Cookie', `${cookieName}=${issue()}; Max-Age=${MAX_AGE_S}; ${cookieAttrs}`),
 		clearCookie: (res) => res.append('Set-Cookie', `${cookieName}=; Max-Age=0; ${cookieAttrs}`),
+		revoke: (req) => {
+			const session = fromCookie(req);
+			if (!session) return;
+			revoked.set(session.sig, session.exp);
+			save();
+		},
 		revokeAll: () => {
 			notBefore = Date.now();
-			fs.writeFileSync(revokeFile + '.tmp', JSON.stringify({ notBefore }));
-			fs.renameSync(revokeFile + '.tmp', revokeFile);
+			save();
 		},
 	};
 };

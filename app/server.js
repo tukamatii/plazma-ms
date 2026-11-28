@@ -166,14 +166,21 @@ app.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
 	res.status(204).end();
 });
 
-// Выход завершает все сессии: пользователь один, «выйти везде» — ожидаемое поведение
+// Выход только этого браузера; до проверки сессии, чтобы с истёкшей cookie тоже уйти без ошибки
 app.post('/api/logout', (req, res) => {
-	if (sessions.fromRequest(req)) sessions.revokeAll();
+	sessions.revoke(req);
 	sessions.clearCookie(res);
 	res.status(204).end();
 });
 
 app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
+
+// Задевает чужие устройства, поэтому только с действующей сессией
+app.post('/api/logout-all', (req, res) => {
+	sessions.revokeAll();
+	sessions.clearCookie(res);
+	res.status(204).end();
+});
 
 app.get('/api/settings', (req, res) => res.json(store.getSettings()));
 
