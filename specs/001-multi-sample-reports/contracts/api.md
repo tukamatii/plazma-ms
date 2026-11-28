@@ -13,6 +13,9 @@
 С 2.2.0-rc.6 общие поля архива правятся через `PUT /api/uploads/:id/common`:
 [009 api.md](../../009-archive-common-fields/contracts/api.md).
 
+С 2.2.0-rc.7 первый номер отчёта — заголовок `X-First-Number` у `POST /api/uploads`,
+перенумерация — `POST /api/uploads/:id/renumber`: [010 api.md](../../010-start-report-number/contracts/api.md).
+
 Удаляются: `GET /api/state`, `PUT /api/settings` (старая форма), `PUT /api/excel`,
 `GET /api/pdf`.
 

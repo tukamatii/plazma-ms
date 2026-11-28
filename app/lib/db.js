@@ -294,13 +294,31 @@ const openStore = ({ dataDir, defaultsDir }) => {
 	};
 	const assignNumbers = (uploadId, marks, year) => transaction(() => numberMarks(uploadId, marks, year));
 
+	// Номера заново: marks (неудалённых проб, по порядку) — подряд с first, ручные номера загрузки
+	// снимаются, иначе перекрыли бы выданные. Номера удалённых проб остаются: иначе при открытии
+	// загрузки им выдались бы новые и сдвинули счёт
+	const renumberUpload = (uploadId, marks, year, first) => transaction(() => {
+		const unique = [...new Set(marks)];
+		const remove = db.prepare('DELETE FROM sample_numbers WHERE upload_id = ? AND mark = ?');
+		const insert = db.prepare('INSERT INTO sample_numbers (upload_id, mark, number) VALUES (?, ?, ?)');
+		unique.forEach((mark, i) => {
+			remove.run(uploadId, mark);
+			insert.run(uploadId, mark, formatNumber(first + i, year));
+		});
+		db.prepare('UPDATE sample_edits SET number = NULL WHERE upload_id = ?').run(uploadId);
+		const next = first + unique.length;
+		writeCounter({ ...getCounter(), [year]: next });
+		return { first, last: next - 1, next };
+	});
+
 	const getNumbers = (uploadId) => new Map(db.prepare('SELECT mark, number FROM sample_numbers WHERE upload_id = ?').all(uploadId)
 		.map((r) => [r.mark, r.number]));
 
 	// marks — маркировки проб нового файла: их правки и номера переезжают из предыдущей загрузки,
 	// новым маркировкам выдаются номера года year. Удалённые пробы не переходят: удаление действует
 	// только в своей загрузке. Предыдущая загрузка замораживает живые настройки: с ними уходили её отчёты
-	const addUpload = ({ name, xlsx, marks = [], year = new Date().getFullYear() }) => transaction(() => {
+	// first — номер, с которого лаборант начал файл: счёт года ставится на него до выдачи номеров
+	const addUpload = ({ name, xlsx, marks = [], year = new Date().getFullYear(), first = null }) => transaction(() => {
 		const previous = currentUploadId();
 		const uploadedAt = new Date().toISOString();
 		const { lastInsertRowid } = db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx, sample_count) VALUES (?, ?, ?, ?, ?)')
@@ -316,6 +334,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 				SELECT ?, mark, number FROM sample_numbers
 				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
 		}
+		if (first !== null) writeCounter({ ...getCounter(), [year]: first });
 		numberMarks(id, marks, year);
 		return uploadMeta({ id, name: cleanName(name), uploaded_at: uploadedAt, size: xlsx.length, has_snapshot: 0, sample_count: marks.length }, id);
 	});
@@ -417,6 +436,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		addUpload,
 		setSampleCount,
 		assignNumbers,
+		renumberUpload,
 		getNumbers,
 		getCounter,
 		setCounter,

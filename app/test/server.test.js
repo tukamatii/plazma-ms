@@ -498,3 +498,68 @@ describe('сервер: запуск, перенос данных, автооч�
 		}
 	});
 });
+
+describe('сервер: первый номер при загрузке и перенумерация', () => {
+	let s;
+	before(async () => {
+		s = await startServer();
+		await s.login();
+	});
+	after(async () => {
+		await s.stop();
+		fs.rmSync(s.dataDir, { recursive: true, force: true });
+	});
+	const year = Number(today.slice(0, 4));
+	const numbered = (n) => `${String(n).padStart(3, '0')}-${yy}`;
+	const uploadFrom = (first) => s.json('POST', '/api/uploads', {
+		body: fixture, headers: { 'Content-Type': XLSX, 'X-File-Name': 'a.xlsx', 'X-First-Number': String(first) },
+	});
+	const samplesOf = async (id) => (await s.json('GET', `/api/uploads/${id}/samples`)).body.samples;
+	let archive, current;
+
+	test('первый номер: новые пробы с него, неверный — 400 без загрузки', async () => {
+		for (const bad of ['abc', '0', '100000', '1.5', '']) {
+			const res = await uploadFrom(bad);
+			assert.deepEqual([res.status, res.body.message], [400, 'Номер отчёта — целое число от 1 до 99999'], bad);
+		}
+		assert.deepEqual((await s.json('GET', '/api/uploads')).body.uploads, []);
+
+		archive = (await uploadFrom(250)).body.upload;
+		const samples = await samplesOf(archive.id);
+		const marks = [...new Set(samples.map((x) => x.mark))];
+		assert.equal(samples[0].number, numbered(250));
+		assert.equal(samples.find((x) => x.mark === marks.at(-1)).number, numbered(250 + marks.length - 1));
+		assert.deepEqual((await s.json('GET', '/api/counter')).body, { year, next: 250 + marks.length });
+
+		// те же маркировки сохраняют номера, счёт ставится на первый номер
+		current = (await uploadFrom(500)).body.upload;
+		assert.deepEqual((await samplesOf(current.id)).map((x) => x.number), samples.map((x) => x.number));
+		assert.deepEqual((await s.json('GET', '/api/counter')).body, { year, next: 500 });
+	});
+
+	test('перенумерация текущей: подряд, ручной номер заменён, удалённая номер не занимает', async () => {
+		const url = `/api/uploads/${current.id}/renumber`;
+		const before = await samplesOf(current.id);
+		const removed = before[2], manual = before[3];
+		await s.json('POST', `/api/uploads/${current.id}/samples/${removed.row}/delete`, { body: { mark: removed.mark } });
+		await s.json('PATCH', `/api/uploads/${current.id}/samples`, { body: { edits: [{ mark: manual.mark, number: '999-99' }] } });
+
+		const marks = [...new Set(before.filter((x) => x.row !== removed.row).map((x) => x.mark))];
+		const res = await s.json('POST', url, { body: { first: 240 } });
+		assert.deepEqual(res, { status: 200, body: { first: 240, last: 240 + marks.length - 1, next: 240 + marks.length } });
+		const after = await samplesOf(current.id);
+		const live = after.filter((x) => !x.deleted);
+		assert.deepEqual(live.map((x) => x.number), live.map((x) => numbered(240 + marks.indexOf(x.mark))));
+		assert.equal(after.find((x) => x.row === manual.row).number, numbered(240 + marks.indexOf(manual.mark)));
+		assert.equal(after.find((x) => x.row === removed.row).number, removed.number);
+		assert.deepEqual((await s.json('GET', '/api/counter')).body, { year, next: 240 + marks.length });
+		assert.equal((await samplesOf(archive.id))[0].number, numbered(250));
+
+		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).body.message, 'Перенумеровать можно только текущую загрузку');
+		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).status, 409);
+		assert.equal((await s.json('POST', '/api/uploads/999/renumber', { body: { first: 1 } })).status, 404);
+		for (const body of [{ first: 0 }, { first: 'x' }, { first: 1.5 }, { first: 100000 }, []]) {
+			assert.equal((await s.json('POST', url, { body })).status, 400, JSON.stringify(body));
+		}
+	});
+});
