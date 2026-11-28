@@ -37,9 +37,13 @@
 		<h1 class="sr-only">Отчёты об анализе воды</h1>
 
 		<div class="tabs" role="tablist" aria-label="Разделы" @keydown.left.prevent="switchTab(-1)" @keydown.right.prevent="switchTab(1)">
-			<button class="tab" type="button" role="tab" id="tab-samples" aria-controls="panel-samples" ref="tab-samples"
-				:aria-selected="tab === 'samples' ? 'true' : 'false'" :tabindex="tab === 'samples' ? 0 : -1" @click="setTab('samples')">
-				Пробы <span class="count" v-if="samples.length">{{ samples.length }}</span>
+			<button class="tab" type="button" role="tab" id="tab-history" aria-controls="panel-history" ref="tab-history"
+				:aria-selected="tab === 'history' ? 'true' : 'false'" :tabindex="tab === 'history' ? 0 : -1" @click="setTab('history')">
+				История <span class="count" v-if="uploads.length">{{ uploads.length }}</span>
+			</button>
+			<button class="tab" type="button" role="tab" id="tab-upload" aria-controls="panel-upload" ref="tab-upload"
+				:aria-selected="tab === 'upload' ? 'true' : 'false'" :tabindex="tab === 'upload' ? 0 : -1" @click="setTab('upload')">
+				Новая загрузка
 			</button>
 			<button class="tab" type="button" role="tab" id="tab-elements" aria-controls="panel-elements" ref="tab-elements"
 				:aria-selected="tab === 'elements' ? 'true' : 'false'" :tabindex="tab === 'elements' ? 0 : -1" @click="setTab('elements')">
@@ -47,75 +51,53 @@
 			</button>
 		</div>
 
-		<div class="panel" role="tabpanel" id="panel-samples" aria-labelledby="tab-samples" v-show="tab === 'samples'">
-			<section class="step" aria-labelledby="step-common">
-				<div class="step-head">
-					<span class="step-no" aria-hidden="true">1</span>
-					<h2 id="step-common">Общие данные отчётов</h2>
-				</div>
-				<div class="report-grid common-grid">
-					<label class="field"><span>Дата отчёта</span><input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг"></label>
-					<label class="field"><span>Дата анализа</span><input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг"></label>
-					<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
-				</div>
-				<fieldset class="mark">
-					<legend>Пробы — строки Excel ниже строки-шаблона</legend>
-					<label class="field"><span>Лист</span><input class="input mono" id="mark-page" v-model="common.markPage"></label>
-					<label class="field"><span>Столбец маркировки</span><input class="input mono" id="mark-col" v-model="common.markCol"></label>
-					<label class="field"><span>Строка-шаблон</span><input class="input mono" id="mark-row" v-model="common.markRow" inputmode="numeric"></label>
-					<div class="mark-value">
-						<span>Найдено проб</span>
-						<strong class="mono" v-if="sampleData">{{ samples.length }}</strong>
-						<em v-else>после загрузки Excel</em>
-					</div>
-				</fieldset>
-			</section>
-
-			<section class="step" aria-labelledby="step-excel">
-				<div class="step-head">
-					<span class="step-no" aria-hidden="true">2</span>
-					<h2 id="step-excel">Файл Excel</h2>
-				</div>
-				<div class="history" v-if="uploads.length">
-					<label class="field history-pick">
-						<span>Загрузка</span>
-						<select class="input" id="upload-pick" :value="uploadId" @change="selectUpload(Number($event.target.value))">
-							<option v-for="u in uploads" :key="u.id" :value="u.id">{{ u.name }} · {{ formatTime(u.uploadedAt) }}{{ u.current ? ' · текущая' : ' · архив' }}</option>
-						</select>
-					</label>
-					<button v-if="isArchive" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить из истории</button>
+		<div class="panel" role="tabpanel" id="panel-history" aria-labelledby="tab-history" v-show="tab === 'history'">
+			<div class="empty" v-if="!uploads.length">
+				<p>Загрузок пока нет.</p>
+				<button class="btn btn-primary" type="button" @click="setTab('upload')">Загрузить файл Excel</button>
+			</div>
+			<div class="history" v-else>
+				<nav class="uploads" aria-labelledby="uploads-title">
+					<h2 id="uploads-title" class="sr-only">Загрузки</h2>
+					<ul class="uploads-list">
+						<li v-for="u in uploads" :key="u.id">
+							<button class="upload-item" type="button" :aria-current="u.id === uploadId ? 'true' : null" @click="selectUpload(u.id)">
+								<span class="upload-when">{{ formatTime(u.uploadedAt) }}<span class="badge" v-if="u.current">текущая</span></span>
+								<span class="upload-name">{{ u.name }}</span>
+								<span class="upload-count" v-if="u.sampleCount !== null">{{ samplesText(u.sampleCount) }}</span>
+							</button>
+						</li>
+					</ul>
 					<p class="hint">История хранится {{ keep.keepDays }} дн., до {{ keep.keepMb }} МБ; старые загрузки удаляются сами.</p>
-				</div>
-				<div class="archive" v-if="isArchive" role="group" aria-labelledby="archive-title">
-					<p id="archive-title"><strong>Архивная загрузка.</strong> Пороги и общие поля для отчётов:</p>
-					<div class="seg">
-						<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot')"> на момент загрузки</label>
-						<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current')"> текущие</label>
-					</div>
-					<p class="hint" v-if="sampleData && sampleData.snapshotCommon">
-						Дата отчёта {{ sampleData.snapshotCommon.date || '—' }}, дата анализа {{ sampleData.snapshotCommon.dataAnalize || '—' }}, прибор {{ sampleData.snapshotCommon.pribor || '—' }}
-					</p>
-				</div>
-				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
-					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
-					<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
-					<span class="drop-main" v-if="upload.busy">Загружаю {{ upload.name }}…</span>
-					<span class="drop-main" v-else>
-						<span class="file-name">{{ uploads.length ? 'Загрузить новый файл .xlsx' : 'Перетащите сюда файл .xlsx' }}</span>
-						<span class="drop-sub">перетащите его сюда или нажмите, чтобы выбрать на компьютере</span>
-					</span>
-				</label>
-				<p class="error" v-if="upload.error" role="alert">{{ upload.error }}</p>
-			</section>
+				</nav>
 
-			<section class="step step-last" aria-labelledby="step-samples">
-				<div class="step-head">
-					<span class="step-no" aria-hidden="true">3</span>
-					<h2 id="step-samples">Пробы и отчёты PDF</h2>
-				</div>
-				<p class="hint" v-if="!uploadId">Сначала загрузите Excel</p>
-				<template v-else>
+				<section class="upload-view" aria-labelledby="upload-title" v-if="selectedUpload">
+					<div class="upload-head">
+						<div>
+							<h2 id="upload-title">{{ selectedUpload.name }}</h2>
+							<p class="hint">{{ selectedUpload.current ? 'Текущая загрузка' : 'Архив' }}, {{ formatTime(selectedUpload.uploadedAt) }}</p>
+						</div>
+						<button v-if="isArchive" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить загрузку</button>
+					</div>
+
+					<div class="report-grid common-grid" v-if="!isArchive" role="group" aria-label="Общие данные отчётов">
+						<label class="field"><span>Дата отчёта</span><input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг"></label>
+						<label class="field"><span>Дата анализа</span><input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг"></label>
+						<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
+					</div>
+					<div class="archive" v-else role="group" aria-labelledby="archive-title">
+						<p id="archive-title">Пороги и общие поля для отчётов:</p>
+						<div class="seg">
+							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot')"> на момент загрузки</label>
+							<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current')"> текущие</label>
+						</div>
+						<p class="hint" v-if="sampleData && sampleData.snapshotCommon">
+							Дата отчёта {{ sampleData.snapshotCommon.date || '—' }}, дата анализа {{ sampleData.snapshotCommon.dataAnalize || '—' }}, прибор {{ sampleData.snapshotCommon.pribor || '—' }}
+						</p>
+					</div>
+
 					<p class="warning" v-if="warningText" role="alert">{{ warningText }}</p>
+					<p class="hint" v-if="!sampleData">Читаю файл…</p>
 					<div class="pdf-row" v-if="samples.length">
 						<button class="btn btn-primary" type="button" :disabled="!includedCount || !!pdf.busy" @click="openAllPdf">
 							{{ pdf.busy === 'all' ? 'Собираю PDF…' : 'Все в один PDF (' + includedCount + ')' }}
@@ -126,6 +108,7 @@
 						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для выгрузки' }}</span>
 					</div>
 					<p class="error" v-if="pdf.error" role="alert">{{ pdf.error }}</p>
+					<p class="hint" v-if="allSamples.length && !samples.length">Все пробы удалены.</p>
 					<div class="table-scroll" v-if="samples.length">
 						<table class="elements samples">
 							<thead>
@@ -157,12 +140,56 @@
 									<td class="c-actions">
 										<button class="btn btn-ghost" type="button" @click="openValues(s, $event)">Значения</button>
 										<button class="btn btn-ghost" type="button" :disabled="!!pdf.busy" @click="openSamplePdf(s)">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
+										<button class="btn btn-ghost del" type="button" :id="'del-' + s.row" @click="deleteSample(s)" :aria-label="'Удалить пробу ' + (s.mark || 'стр. ' + s.row)" title="Удалить пробу">✕</button>
 									</td>
 								</tr>
 							</tbody>
 						</table>
 					</div>
-				</template>
+					<div class="deleted" v-if="deletedSamples.length">
+						<button class="btn btn-ghost" type="button" id="toggle-deleted" aria-controls="deleted-list" :aria-expanded="showDeleted ? 'true' : 'false'" @click="showDeleted = !showDeleted">
+							{{ showDeleted ? 'Скрыть удалённые' : 'Показать удалённые' }} ({{ deletedSamples.length }})
+						</button>
+						<ul class="deleted-list" id="deleted-list" v-show="showDeleted">
+							<li v-for="s in deletedSamples" :key="s.row">
+								<span><span class="mono">{{ s.mark || '—' }}</span> <span class="row-no">стр. {{ s.row }}</span></span>
+								<button class="btn btn-ghost" type="button" :id="'restore-' + s.row" @click="restoreSample(s)" :aria-label="'Вернуть пробу ' + (s.mark || 'стр. ' + s.row)">Вернуть</button>
+							</li>
+						</ul>
+						<p class="hint" v-show="showDeleted">Удалённые пробы не попадают в выгрузки. Удаление действует только в этой загрузке.</p>
+					</div>
+				</section>
+			</div>
+		</div>
+
+		<div class="panel" role="tabpanel" id="panel-upload" aria-labelledby="tab-upload" v-show="tab === 'upload'">
+			<section class="step" aria-labelledby="step-excel">
+				<h2 id="step-excel">Файл Excel</h2>
+				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
+					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
+					<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
+					<span class="drop-main" v-if="upload.busy">Загружаю {{ upload.name }}…</span>
+					<span class="drop-main" v-else>
+						<span class="file-name">Перетащите сюда файл .xlsx</span>
+						<span class="drop-sub">или нажмите, чтобы выбрать на компьютере. После загрузки откроется история с новым файлом</span>
+					</span>
+				</label>
+				<p class="error" v-if="upload.error" role="alert">{{ upload.error }}</p>
+			</section>
+
+			<section class="step step-last" aria-labelledby="step-mark">
+				<h2 id="step-mark">Где в файле пробы</h2>
+				<fieldset class="mark">
+					<legend>Пробы — строки Excel ниже строки-шаблона</legend>
+					<label class="field"><span>Лист</span><input class="input mono" id="mark-page" v-model="common.markPage"></label>
+					<label class="field"><span>Столбец маркировки</span><input class="input mono" id="mark-col" v-model="common.markCol"></label>
+					<label class="field"><span>Строка-шаблон</span><input class="input mono" id="mark-row" v-model="common.markRow" inputmode="numeric"></label>
+					<div class="mark-value">
+						<span>В текущей загрузке</span>
+						<strong class="mono" v-if="currentUpload && currentUpload.sampleCount !== null">{{ samplesText(currentUpload.sampleCount) }}</strong>
+						<em v-else>после загрузки Excel</em>
+					</div>
+				</fieldset>
 			</section>
 		</div>
 

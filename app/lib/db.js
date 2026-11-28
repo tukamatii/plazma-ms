@@ -5,7 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow'];
 const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
@@ -25,6 +25,18 @@ const cleanElements = (list) => list.slice(0, MAX_ELEMENTS).map((d) => pick(d, E
 const cleanName = (name) => String(name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || 'upload.xlsx';
 const toBuffer = (blob) => Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength);
 
+// Удаление действует на строку файла; маркировка нужна, чтобы не скрыть другую пробу,
+// если лист или столбец маркировки поменяли
+const DELETED_SAMPLES = `
+	CREATE TABLE deleted_samples (
+		upload_id INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+		row INTEGER NOT NULL,
+		mark TEXT NOT NULL,
+		deleted_at TEXT NOT NULL,
+		PRIMARY KEY (upload_id, row)
+	);
+`;
+
 const SCHEMA = `
 	CREATE TABLE settings (
 		key TEXT PRIMARY KEY,
@@ -37,7 +49,8 @@ const SCHEMA = `
 		uploaded_at TEXT NOT NULL,
 		size INTEGER NOT NULL,
 		xlsx BLOB NOT NULL,
-		snapshot TEXT
+		snapshot TEXT,
+		sample_count INTEGER
 	);
 	CREATE TABLE sample_edits (
 		upload_id INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
@@ -49,6 +62,13 @@ const SCHEMA = `
 		skip INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (upload_id, mark)
 	);
+	${DELETED_SAMPLES}
+`;
+
+// 1 → 2: число проб у загрузки и удалённые пробы
+const MIGRATE_1_TO_2 = `
+	ALTER TABLE uploads ADD COLUMN sample_count INTEGER;
+	${DELETED_SAMPLES}
 `;
 
 const openDatabase = (file) => {
@@ -57,7 +77,16 @@ const openDatabase = (file) => {
 	db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 	const version = db.prepare('PRAGMA user_version').get().user_version;
 	if (version === 0) db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
-	else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
+	else if (version === 1) {
+		db.exec('BEGIN IMMEDIATE');
+		try {
+			db.exec(`${MIGRATE_1_TO_2} PRAGMA user_version = 2;`);
+			db.exec('COMMIT');
+		} catch (e) {
+			db.exec('ROLLBACK');
+			throw e;
+		}
+	} else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
 	return db;
 };
 
@@ -144,7 +173,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return revs;
 	});
 
-	const META_COLUMNS = 'id, name, uploaded_at, size, snapshot IS NOT NULL AS has_snapshot';
+	const META_COLUMNS = 'id, name, uploaded_at, size, snapshot IS NOT NULL AS has_snapshot, sample_count';
 	const uploadMeta = (row, currentId) => ({
 		id: row.id,
 		name: row.name,
@@ -152,6 +181,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		size: row.size,
 		current: row.id === currentId,
 		hasSnapshot: row.has_snapshot === 1,
+		sampleCount: row.sample_count ?? null,
 	});
 	const currentUploadId = () => db.prepare('SELECT max(id) AS id FROM uploads').get().id ?? null;
 
@@ -171,12 +201,13 @@ const openStore = ({ dataDir, defaultsDir }) => {
 	};
 
 	// marks — маркировки проб нового файла: их правки переезжают из предыдущей загрузки.
+	// Удалённые пробы не переходят: удаление действует только в своей загрузке.
 	// Предыдущая загрузка замораживает живые настройки: с ними уходили её отчёты
 	const addUpload = ({ name, xlsx, marks = [] }) => transaction(() => {
 		const previous = currentUploadId();
 		const uploadedAt = new Date().toISOString();
-		const { lastInsertRowid } = db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx) VALUES (?, ?, ?, ?)')
-			.run(cleanName(name), uploadedAt, xlsx.length, xlsx);
+		const { lastInsertRowid } = db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx, sample_count) VALUES (?, ?, ?, ?, ?)')
+			.run(cleanName(name), uploadedAt, xlsx.length, xlsx, marks.length);
 		const id = Number(lastInsertRowid);
 		if (previous) {
 			const { elements, common } = getSettings();
@@ -185,8 +216,10 @@ const openStore = ({ dataDir, defaultsDir }) => {
 				SELECT ?, mark, number, zakaz4ik, dateOtb, obem, skip FROM sample_edits
 				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
 		}
-		return uploadMeta({ id, name: cleanName(name), uploaded_at: uploadedAt, size: xlsx.length, has_snapshot: 0 }, id);
+		return uploadMeta({ id, name: cleanName(name), uploaded_at: uploadedAt, size: xlsx.length, has_snapshot: 0, sample_count: marks.length }, id);
 	});
+
+	const setSampleCount = (id, count) => db.prepare('UPDATE uploads SET sample_count = ? WHERE id = ?').run(count, id);
 
 	// mode: 'snapshot' — снимок архивной загрузки, 'current' — живые настройки.
 	// У текущей загрузки снимка нет, для неё всегда живые ('live')
@@ -231,6 +264,17 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		}
 	});
 
+	// row → маркировка удалённой пробы
+	const getDeleted = (uploadId) => new Map(db.prepare('SELECT row, mark FROM deleted_samples WHERE upload_id = ?')
+		.all(uploadId).map((r) => [r.row, r.mark]));
+
+	const deleteSample = (uploadId, row, mark) => db.prepare(`INSERT INTO deleted_samples (upload_id, row, mark, deleted_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (upload_id, row) DO UPDATE SET mark = excluded.mark, deleted_at = excluded.deleted_at`)
+		.run(uploadId, row, text(mark), new Date().toISOString());
+
+	const restoreSample = (uploadId, row) => db.prepare('DELETE FROM deleted_samples WHERE upload_id = ? AND row = ?').run(uploadId, row);
+
 	// Последняя загрузка не удаляется никогда: без неё нечего показывать
 	const prune = ({ keepDays, keepMb, now = Date.now() }) => {
 		const removed = transaction(() => {
@@ -258,11 +302,15 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		getUploadMeta,
 		getUploadXlsx,
 		addUpload,
+		setSampleCount,
 		settingsFor,
 		deleteUpload,
 		currentUploadId,
 		getEdits,
 		saveEdits,
+		getDeleted,
+		deleteSample,
+		restoreSample,
 		prune,
 		check: () => db.prepare('SELECT 1 AS ok').get().ok === 1,
 		close: () => db.close(),
