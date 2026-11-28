@@ -307,7 +307,7 @@ createApp({
 			await nextTick();
 			this.$watch(() => [json(this.common), this.elementsJson], () => this.dirtySettings && this.scheduleSave());
 			this.$watch(() => json(this.archive.common), () => this.dirtyArchive && this.scheduleSave());
-			this.$watch(() => [this.common.date, this.common.dataAnalize], () => (this.datesToCheck = false));
+			this.$watch(() => `${this.common.date}|${this.common.dataAnalize}`, () => (this.datesToCheck = false));
 		} catch (e) {
 			if (e instanceof AuthError) return location.replace('/login');
 			this.save.state = 'error';
@@ -434,7 +434,9 @@ createApp({
 			// как на сервере: одна маркировка — один номер, удалённые не нумеруются
 			const count = new Set(this.samples.map((s) => s.mark)).size;
 			const number = (n) => `${String(n).padStart(3, '0')}-${String(this.counter.year).slice(-2)}`;
+			this.renumber.busy = true;
 			const taken = await this.takenWarning(first, first + count - 1, this.uploadId);
+			this.renumber.busy = false;
 			if (!confirm(`Пробы этой загрузки получат номера с ${number(first)} по ${number(first + count - 1)}. `
 				+ 'Номера, поправленные вручную, тоже заменятся.' + (taken ? '\n\n' + taken : '') + '\n\nПеренумеровать?')) return;
 			this.renumber.busy = true;
@@ -514,6 +516,7 @@ createApp({
 				return;
 			}
 			if (id === this.uploadId && this.sampleData) return;
+			if (this.archiveBlocked) Object.assign(this.save, { conflict: '', error: '', state: 'idle' });
 			this.uploadId = id;
 			this.settingsMode = 'snapshot';
 			this.sampleFields = {};
@@ -616,7 +619,7 @@ createApp({
 			if (this.rangeBad(item)) add('min', 'минимум больше максимума');
 			if (!this.isNum(item.factor)) add('factor', 'множитель — не число');
 			if (!this.isDigits(item.digits)) add('digits', 'знач. цифр — целое от 1 до 15 или пусто');
-			if (!this.isNum(item.margin)) add('margin', 'отступ — число от 0 до 300');
+			if (!this.isNum(item.margin) || Number(String(item.margin || 0).replace(',', '.')) < 0 || Number(String(item.margin || 0).replace(',', '.')) > 300) add('margin', 'отступ — число от 0 до 300');
 			return problems;
 		},
 		focusProblem(p) {
@@ -704,6 +707,7 @@ createApp({
 		toggleAll() {
 			const include = !this.allIncluded;
 			for (const s of this.visibleSamples) {
+				if (!s.mark) continue;
 				this.sampleFields[s.mark].include = include;
 				this.dirtyMarks.add(s.mark);
 			}
@@ -727,6 +731,7 @@ createApp({
 			const body = {};
 			if (commonJson !== this.saved.common) Object.assign(body, { common: JSON.parse(commonJson), commonRev: this.commonRev });
 			if (elementsJson !== this.saved.elements) Object.assign(body, { elements: JSON.parse(elementsJson), elementsRev: this.elementsRev });
+			this.dirtyMarks.delete('');
 			const sent = new Map([...this.dirtyMarks].map((mark) => [mark, json(this.sampleFields[mark])]));
 			const uploadId = this.uploadId;
 			// разошедшаяся с другой вкладкой часть не отправляется до «Обновить данные», остальное — да
@@ -738,17 +743,23 @@ createApp({
 			const archive = this.dirtyArchive && conflict !== 'archiveCommon' && conflict !== 'current' ? this.archive : null;
 			const archiveJson = json(this.archive.common);
 			if (!body.common && !body.elements && !sent.size && !archive) {
-				if (this.save.state === 'saving') this.save.state = this.save.conflict ? 'error' : 'saved';
+				if (this.save.state === 'saving' || this.save.state === 'error') this.save.state = this.save.conflict ? 'error' : 'saved';
 				return;
 			}
 			this.save.state = 'saving';
 			this.save.pending = (async () => {
+				let conflict = null;
 				if (body.common || body.elements) {
-					const revs = await api('PUT', '/api/settings', body);
-					this.commonRev = revs.commonRev;
-					this.elementsRev = revs.elementsRev;
-					if (body.common) this.saved.common = commonJson;
-					if (body.elements) this.saved.elements = elementsJson;
+					try {
+						const revs = await api('PUT', '/api/settings', body);
+						this.commonRev = revs.commonRev;
+						this.elementsRev = revs.elementsRev;
+						if (body.common) this.saved.common = commonJson;
+						if (body.elements) this.saved.elements = elementsJson;
+					} catch (e) {
+						if (!(e instanceof ConflictError)) throw e;
+						conflict = e;
+					}
 				}
 				if (sent.size) {
 					const edits = [...sent.keys()].map((mark) => ({ mark, ...this.sampleFields[mark] }));
@@ -760,9 +771,11 @@ createApp({
 					archive.rev = rev;
 					archive.saved = archiveJson;
 				}
-				// пороги и поиск проб меняют список и итоги; поиск проб — ещё и число проб текущей загрузки
+				if (conflict) throw conflict;
+				// пороги и поиск проб меняют список и итоги; поиск проб — ещё и число проб текущей загрузки.
+				// Правки уже на сервере: сбой перечитывания не делает их несохранёнными
 				if (body.common || body.elements) await this.loadSamples();
-				if (body.common) this.applyUploads(await api('GET', '/api/uploads'));
+				if (body.common) await api('GET', '/api/uploads').then((data) => this.applyUploads(data)).catch(() => {});
 			})()
 				.then(() => {
 					this.save.retry = 0;

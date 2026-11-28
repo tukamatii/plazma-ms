@@ -137,9 +137,11 @@ app.get('/healthz', (req, res) => {
 // без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
 app.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 
-const page = (name) => path.join(__dirname, 'views', name);
-app.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect('/') : res.sendFile(page('login.html'))));
-app.get('/', (req, res) => (sessions.fromRequest(req) ? res.sendFile(page('index.html')) : res.redirect('/login')));
+// root, а не абсолютный путь: send отказывает в пути с папкой на точку (dotfiles), а проверять
+// надо только имя файла, не то, где лежит приложение
+const VIEWS = { root: path.join(__dirname, 'views') };
+app.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect('/') : res.sendFile('login.html', VIEWS)));
+app.get('/', (req, res) => (sessions.fromRequest(req) ? res.sendFile('index.html', VIEWS) : res.redirect('/login')));
 
 // Изменяющие запросы — только со своей страницы: cookie SameSite=Strict, JSON/xlsx вместо форм
 // (браузер не пошлёт их с чужого сайта без preflight) и точная проверка Origin
