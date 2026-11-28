@@ -145,6 +145,45 @@
     "unit": "мг/л"
   },
   {
+    "name": "NO<sub>3</sub><sup>-</sup> (нитраты)",
+    "page": "Results",
+    "row": "4",
+    "col": "BN",
+    "min": "1",
+    "max": "10",
+    "ocean": "0.5",
+    "margin": "0",
+    "factor": "1",
+    "unit": "мг/л",
+    "optional": "1"
+  },
+  {
+    "name": "NO<sub>2</sub><sup>-</sup> (нитриты)",
+    "page": "Results",
+    "row": "4",
+    "col": "BO",
+    "min": "0",
+    "max": "0.1",
+    "ocean": "0.001",
+    "margin": "0",
+    "factor": "1",
+    "unit": "мг/л",
+    "optional": "1"
+  },
+  {
+    "name": "NH<sub>4</sub><sup>+</sup> (аммоний)",
+    "page": "Results",
+    "row": "4",
+    "col": "BP",
+    "min": "0",
+    "max": "0.1",
+    "ocean": "0.005",
+    "margin": "0",
+    "factor": "1",
+    "unit": "мг/л",
+    "optional": "1"
+  },
+  {
     "name": "Литий",
     "page": "Results",
     "row": "4",

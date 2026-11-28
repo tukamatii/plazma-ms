@@ -21,12 +21,73 @@ const open = (t, dataDir = tempDir(t)) => {
 test('новая база берёт настройки из defaults', (t) => {
 	const store = open(t);
 	const { elements, common, elementsRev, commonRev } = store.getSettings();
-	assert.equal(elements.length, 60);
+	assert.equal(elements.length, 63);
 	assert.equal(common.markRow, '4');
 	assert.equal(elementsRev, 1);
 	assert.equal(commonRev, 1);
 	assert.equal(store.currentUploadId(), null);
 	assert.ok(store.check());
+});
+
+const NUTRIENTS = ['NO<sub>3</sub><sup>-</sup> (нитраты)', 'NO<sub>2</sub><sup>-</sup> (нитриты)', 'NH<sub>4</sub><sup>+</sup> (аммоний)'];
+const namesAfter = (elements, col) => {
+	const at = elements.findIndex((e) => e.col === col);
+	return elements.slice(at + 1, at + 4).map((e) => e.name);
+};
+
+test('нитрат, нитрит и аммоний в новой базе — после фосфата, повторный старт без дублей', (t) => {
+	const dataDir = tempDir(t);
+	openStore({ dataDir, defaultsDir }).close();
+	const store = open(t, dataDir);
+	const { elements, elementsRev } = store.getSettings();
+	assert.deepEqual(namesAfter(elements, 'BL'), NUTRIENTS);
+	assert.equal(elements.length, 63);
+	assert.equal(elementsRev, 1);
+});
+
+test('строки нитратов, добавленные в 2.2.0-rc без флага, один раз получают «пусто — не в PDF»', (t) => {
+	const dataDir = tempDir(t);
+	let store = openStore({ dataDir, defaultsDir });
+	const s = store.getSettings();
+	store.saveSettings({ elements: s.elements.map((e) => ({ ...e, optional: '' })), elementsRev: s.elementsRev });
+	store.db.prepare("DELETE FROM settings WHERE key = 'nutrients-optional'").run();
+	store.close();
+	store = openStore({ dataDir, defaultsDir });
+	const after = store.getSettings();
+	assert.equal(after.elements.length, 63);
+	assert.deepEqual(after.elements.filter((e) => e.optional === '1').map((e) => e.col), ['BN', 'BO', 'BP']);
+	assert.equal(after.elementsRev, s.elementsRev + 2);
+	// снятый лаборантом флаг не возвращается
+	store.saveSettings({ elements: after.elements.map((e) => ({ ...e, optional: '' })), elementsRev: after.elementsRev });
+	store.close();
+	store = open(t, dataDir);
+	assert.equal(store.getSettings().elements.filter((e) => e.optional === '1').length, 0);
+});
+
+test('нитрат, нитрит и аммоний добавляются в сохранённые элементы один раз', (t) => {
+	const dataDir = tempDir(t);
+	let store = openStore({ dataDir, defaultsDir });
+	const s = store.getSettings();
+	// база 2.1.0: строк нет, метки нет; нитрат лаборант уже завёл сам на BN4
+	const old = s.elements.filter((e) => !['BN', 'BO', 'BP'].includes(e.col));
+	old.push({ ...old[0], name: 'Нитраты свои', col: 'bn' });
+	store.saveSettings({ elements: old, elementsRev: s.elementsRev });
+	store.db.prepare("DELETE FROM settings WHERE key IN ('nutrients-added', 'nutrients-optional')").run();
+	store.close();
+
+	store = openStore({ dataDir, defaultsDir });
+	let { elements, elementsRev } = store.getSettings();
+	assert.equal(elements.length, 63);
+	assert.deepEqual(namesAfter(elements, 'BL').slice(0, 2), NUTRIENTS.slice(1));
+	assert.equal(elements.filter((e) => e.col.toUpperCase() === 'BN').length, 1);
+	assert.deepEqual(elements.filter((e) => ['BN', 'BO', 'BP'].includes(e.col.toUpperCase())).map((e) => e.optional), ['1', '1', '1']);
+	assert.equal(elementsRev, s.elementsRev + 2);
+
+	// удалённую лаборантом строку не возвращаем
+	store.saveSettings({ elements: elements.filter((e) => e.col !== 'BO'), elementsRev });
+	store.close();
+	store = open(t, dataDir);
+	assert.equal(store.getSettings().elements.length, 62);
 });
 
 test('настройки: rev растёт, устаревший rev — конфликт без записи', (t) => {
@@ -39,7 +100,7 @@ test('настройки: rev растёт, устаревший rev — кон�
 		(e) => e instanceof ConflictError && e.part === 'elements',
 	);
 	assert.equal(store.getSettings().common.pribor, 'ICP-MS');
-	assert.equal(store.getSettings().elements.length, 60);
+	assert.equal(store.getSettings().elements.length, 63);
 });
 
 test('значащие цифры элемента сохраняются', (t) => {
@@ -81,9 +142,49 @@ test('правки: только отличия, пустая правка уд�
 	const store = open(t);
 	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
 	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: '90', skip: true }]);
-	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', skip: true });
+	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, skip: true });
 	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: null, skip: false }]);
 	assert.equal(store.getEdits(id).size, 0);
+});
+
+test('правки: заключение до 2000 символов, сравнение; переходят в следующую загрузку', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	const comment = 'Снизить дозировку калия.\n' + 'x'.repeat(3000);
+	store.saveEdits(a.id, [{ mark: 'M1', comment, compareUpload: '7', compareMark: 'M0', skip: false }]);
+	const edit = store.getEdits(a.id).get('M1');
+	assert.equal(edit.comment.length, 2000);
+	assert.deepEqual([edit.compareUpload, edit.compareMark], ['7', 'M0']);
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M1'] });
+	assert.equal(store.getEdits(b.id).get('M1').comment, edit.comment);
+});
+
+test('переход схемы 3 → 4: столбцы заключения и сравнения, правки целы', (t) => {
+	const dataDir = tempDir(t);
+	let store = openStore({ dataDir, defaultsDir });
+	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	store.saveEdits(id, [{ mark: 'M1', obem: '90', skip: false }]);
+	for (const column of ['comment', 'compareUpload', 'compareMark']) store.db.exec(`ALTER TABLE sample_edits DROP COLUMN ${column}`);
+	store.db.exec('PRAGMA user_version = 3');
+	store.close();
+	store = open(t, dataDir);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
+	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, skip: false });
+	store.saveEdits(id, [{ mark: 'M1', obem: '90', comment: 'ok', skip: false }]);
+	assert.equal(store.getEdits(id).get('M1').comment, 'ok');
+});
+
+test('шапка PDF и разделы сохраняются в настройках', (t) => {
+	const store = open(t);
+	const s = store.getSettings();
+	assert.deepEqual([s.common.header, s.common.title], ['', '']);
+	store.saveSettings({
+		common: { ...s.common, header: 'ООО «Плазма-МС»\nтел. 123', title: 'Анализ воды' }, commonRev: s.commonRev,
+		elements: [{ name: 'Макро', kind: 'section' }, s.elements[0]], elementsRev: s.elementsRev,
+	});
+	const after = store.getSettings();
+	assert.deepEqual([after.common.header, after.common.title], ['ООО «Плазма-МС»\nтел. 123', 'Анализ воды']);
+	assert.deepEqual(after.elements.map((e) => e.kind), ['section', '']);
 });
 
 test('снимок: предыдущая загрузка замораживает настройки при смене файла', (t) => {
@@ -166,7 +267,7 @@ test('схема 2 из 2.2.0-rc дополняется номерами, счё
 	writeLegacy(dataDir, { 'rep.json': JSON.stringify({ number: ' 239-26 ' }) });
 
 	const store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 3);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
 	assert.deepEqual([...store.getDeleted(id)], [[7, 'M1']]);
 	store.assignNumbers(id, ['M1', 'M2'], 2026);
 	assert.deepEqual([...store.getNumbers(id).values()], ['240-26', '241-26']);
@@ -201,7 +302,7 @@ test('удалённые пробы: по строке, не переходят 
 	assert.equal(store.db.prepare('SELECT count(*) AS n FROM deleted_samples').get().n, 0);
 });
 
-test('схема 1 переходит в 3 без потерь, повторный старт ничего не меняет', (t) => {
+test('схема 1 переходит в 4 без потерь, повторный старт ничего не меняет', (t) => {
 	const dataDir = tempDir(t);
 	const { DatabaseSync } = require('node:sqlite');
 	const old = new DatabaseSync(path.join(dataDir, 'plazma.db'));
@@ -220,11 +321,12 @@ test('схема 1 переходит в 3 без потерь, повторны
 
 	for (let i = 0; i < 2; i++) {
 		const store = openStore({ dataDir, defaultsDir });
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 3);
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
 		assert.deepEqual(store.listUploads().map((u) => [u.name, u.sampleCount]), [['old.xlsx', null]]);
 		assert.equal(store.getNumbers(1).size, 0);
-		assert.equal(store.getEdits(1).get('M1').obem, '90');
-		assert.deepEqual([store.getSettings().elementsRev, store.getSettings().elements[0].name], [4, 'Натрий']);
+		assert.deepEqual([store.getEdits(1).get('M1').obem, store.getEdits(1).get('M1').comment], ['90', null]);
+		// rev 5: нитрат, нитрит и аммоний добавлены один раз при первом открытии
+		assert.deepEqual([store.getSettings().elementsRev, store.getSettings().elements[0].name], [5, 'Натрий']);
 		store.deleteSample(1, 7, 'M1');
 		store.close();
 	}
@@ -253,7 +355,7 @@ test('миграция 2.0.0: элементы, общие поля, Excel; по
 	});
 	let store = openStore({ dataDir, defaultsDir });
 	const { elements, common } = store.getSettings();
-	assert.deepEqual(elements.map((e) => e.name), dia.map((e) => e.name));
+	assert.deepEqual(elements.map((e) => e.name), [...dia.map((e) => e.name), ...NUTRIENTS]);
 	assert.equal(common.pribor, 'ICP');
 	assert.equal(common.number, undefined);
 	assert.deepEqual(store.listUploads().map((u) => [u.name, u.uploadedAt]), [['Ноябрь.xlsx', '2026-11-01T10:00:00.000Z']]);

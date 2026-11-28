@@ -234,7 +234,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .values[open] { display: grid; grid-template-rows: auto 1fr; }
 .values-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
 .values-head h2 { font-size: var(--fs-l); }
-.values > .hint, .values > .error { padding: 16px; }
 .values-scroll { overflow: auto; }
 .values .elements td { padding: 6px 10px; }
 .values .elements th { padding: 8px 10px; }
@@ -244,6 +243,59 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 	.uploads { position: static; }
 	.uploads-list { max-height: 40dvh; }
 }
+/* Общие данные: дата с кнопкой «Сегодня», шапка PDF */
+select, textarea { font: inherit; color: inherit; }
+textarea.input { resize: vertical; line-height: 1.4; }
+.field > label { color: var(--ink-2); font-size: var(--fs-s); }
+.with-btn { display: flex; gap: 8px; }
+.with-btn .input { flex: 1 1 auto; min-width: 0; }
+.pdf-head { border: 1px dashed var(--rule); border-radius: 8px; padding: 10px 16px; }
+.pdf-head summary { cursor: pointer; color: var(--ink-2); font-size: var(--fs-s); }
+.pdf-head[open] summary { margin-bottom: 10px; }
+.pdf-head-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px 16px; align-items: start; }
+.pdf-head .hint { margin-top: 8px; }
+
+/* Предупреждения и проверка перед выгрузкой */
+.notice {
+	display: grid; gap: 6px; justify-items: start; padding: 12px 16px;
+	border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--rule)); border-radius: 8px; background: var(--warn-soft);
+}
+.notice p, .notice ul { margin: 0; }
+.notice ul { padding-left: 20px; }
+.check { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; font-size: var(--fs-s); color: var(--ink-2); }
+.link-btn {
+	padding: 0; border: 0; background: none; color: var(--link); cursor: pointer;
+	font-size: inherit; text-decoration: underline; text-underline-offset: 2px;
+}
+.sample-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
+.sample-search { flex: 1 1 260px; max-width: 420px; }
+.empty-row { padding: 16px !important; color: var(--ink-3); text-align: center; }
+
+/* Реестр: выгрузка порогов, подписи столбцов, разделы */
+.register-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.file-btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.col-label { display: block; color: var(--ink-3); font-size: var(--fs-xs); text-align: center; font-family: var(--font-data); }
+.elements tr.is-section td, .elements tr.is-section th { background: var(--sunken); }
+.elements tr.is-section th { text-align: left; font-size: var(--fs-s); text-transform: none; letter-spacing: 0; color: var(--ink); position: static; }
+.c-name .section-tag {
+	display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px;
+	background: var(--amber-soft); color: var(--ink-2); font-size: var(--fs-xs);
+}
+.section-name { width: min(420px, 70%); font-weight: 600; }
+.check-cell { width: 18px; height: 18px; accent-color: var(--ink); }
+
+/* Диалог пробы: заключение и сравнение над таблицей значений */
+.values-edit { display: grid; gap: 12px; padding: 12px 16px 16px; border-bottom: 1px solid var(--rule); }
+.compare {
+	display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px;
+	margin: 0; padding: 10px 14px 12px; border: 1px dashed var(--rule); border-radius: 8px;
+}
+.compare legend { padding: 0 6px; color: var(--ink-2); font-size: var(--fs-s); }
+.compare .hint, .compare .error { grid-column: 1 / -1; }
+.pad { padding: 12px 16px; }
+
 @media (max-width: 900px) {
 	.report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.mark { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -256,4 +308,5 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 	.brand span { display: none; }
 	.save-state { font-size: var(--fs-xs); white-space: normal; text-align: right; }
 	.add { flex-direction: column; }
+	.pdf-head-grid, .compare { grid-template-columns: minmax(0, 1fr); }
 }

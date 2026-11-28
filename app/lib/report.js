@@ -83,10 +83,19 @@ const STATUS_TEXT = {
 	invalid: 'Проверьте настройки элемента',
 };
 
+// Раздел — строка-заголовок в списке элементов: без ячейки и значения
+const isSection = (dia) => dia.kind === 'section';
+// Необязательный элемент (нитрат, нитрит, аммоний — их меряют не в каждой пробе): без данных
+// не печатается в PDF и не считается в «нет данных» итога; на странице виден как обычно
+const hiddenWhenEmpty = (dia, calc) => dia.optional === '1' && calc.status === 'nodata';
+
 // status: ok | low | high | below | nodata | invalid; display — текст на плашке; scale — позиции шкалы
-// в единицах старого шаблона (0…283 справа налево). read(page, col, row) — значение ячейки пробы
+// в единицах старого шаблона (0…283 справа налево). read(page, col, row) — значение ячейки пробы.
+// Пустой минимум — только верхний предел (токсичные элементы): «пониженного» не бывает, шкала от 0
 const computeDia = (dia, read) => {
-	const min = toNum(dia.min), max = toNum(dia.max), factor = num(dia.factor, 1), digits = digitsOf(dia.digits);
+	const noMin = String(dia.min ?? '').trim() === '';
+	const max = toNum(dia.max), min = noMin ? Math.min(0, max) : toNum(dia.min);
+	const factor = num(dia.factor, 1), digits = digitsOf(dia.digits);
 	if (Number.isNaN(min) || Number.isNaN(max) || min > max || Number.isNaN(toNum(dia.factor === '' ? 1 : dia.factor)) || Number.isNaN(digits)) {
 		return { status: 'invalid', statusText: STATUS_TEXT.invalid, value: null, display: 'ошибка в настройках', scale: null };
 	}
@@ -97,7 +106,7 @@ const computeDia = (dia, read) => {
 	// статус и шкала — по тому же числу, что напечатано
 	const val = digits ? roundSig(cell.value * factor, digits) : Math.round(cell.value * factor * 1000) / 1000;
 	let status = 'ok';
-	if (min > val) status = 'low';
+	if (min > val && !noMin) status = 'low';
 	if (max < val) status = 'high';
 	if (cell.below) status = 'below';
 
@@ -125,4 +134,4 @@ const computeDia = (dia, read) => {
 	};
 };
 
-module.exports = { SCALE, STATUS_TEXT, toNum, num, getCell, plainValue, cellValue, parseCell, computeDia };
+module.exports = { SCALE, STATUS_TEXT, toNum, num, getCell, plainValue, cellValue, parseCell, isSection, hiddenWhenEmpty, computeDia };

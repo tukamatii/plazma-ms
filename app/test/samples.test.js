@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const ExcelJS = require('exceljs');
 const elements = require('../defaults/dia.json');
-const { parseMark, reportYear, findSamples, buildSamples, sampleValues, sampleReport, toEdit, cellReader, MAX_SAMPLES } = require('../lib/samples');
+const {
+	parseMark, reportYear, findSamples, buildSamples, sampleValues, sampleReport, toEdit, cellReader, pairPrevious, columnLabels, labelChanges, MAX_SAMPLES,
+} = require('../lib/samples');
 const { renderReport } = require('../lib/pdf');
 
 const common = { markPage: 'Results', markCol: 'A', markRow: '4', date: '01.12.2026', dataAnalize: '', pribor: '' };
@@ -105,6 +107,22 @@ test('год номера отчёта — из даты отчёта, без н
 	assert.equal(reportYear({}, new Date('2026-12-31T20:30:00Z')), 2026);
 });
 
+test('нитрат, нитрит и аммоний — из столбцов BN, BO, BP строки пробы, пусто — нет данных', async () => {
+	const workbook = await load();
+	const sheet = workbook.getWorksheet('Results');
+	sheet.getCell('BN9').value = 12.5;
+	sheet.getCell('BO9').value = '< 0.01';
+	const values = sampleValues(workbook, { elements, common }, 9);
+	assert.deepEqual([valueOf(values, 'NO<sub>3').display, valueOf(values, 'NO<sub>3').status], ['12.5', 'high']);
+	assert.deepEqual([valueOf(values, 'NO<sub>2').display, valueOf(values, 'NO<sub>2').status], ['< 0.01', 'below']);
+	assert.equal(valueOf(values, 'NH<sub>4').status, 'nodata');
+	assert.equal(valueOf(sampleValues(workbook, { elements, common }, 10), 'NO<sub>3').status, 'nodata');
+	// в итоге пробы пустые необязательные строки не попадают в «нет данных»
+	const { samples } = buildSamples(workbook, { elements, common }, new Map(), new Map());
+	const at = (row) => samples.find((s) => s.row === row).counts;
+	assert.deepEqual([at(9).hidden, at(10).hidden], [1, 3]);
+});
+
 test('правки поверх значений из маркировки и итоги', async () => {
 	const edits = new Map([['1М23.11.2026 Клиент 1', { number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: '120', skip: true }]]);
 	const numbers = new Map([['1М23.11.2026 Клиент 1', '240-26']]);
@@ -122,9 +140,43 @@ test('правки поверх значений из маркировки и и
 test('toEdit хранит только отличия от маркировки и выданного номера', () => {
 	const numbers = new Map([['1М23.11.2026 Семенов', '240-26']]);
 	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '240-26', zakaz4ik: 'Семенов', dateOtb: '23.11.2026', obem: '', include: true }, numbers),
-		{ mark: '1М23.11.2026 Семенов', skip: false, number: null, zakaz4ik: null, dateOtb: null, obem: null });
+		{ mark: '1М23.11.2026 Семенов', skip: false, number: null, zakaz4ik: null, dateOtb: null, obem: null, comment: null, compareUpload: null, compareMark: null });
 	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '239-26', obem: '90', include: false }, numbers),
-		{ mark: '1М23.11.2026 Семенов', skip: true, number: '239-26', zakaz4ik: null, dateOtb: null, obem: '90' });
+		{ mark: '1М23.11.2026 Семенов', skip: true, number: '239-26', zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null });
+	// сравнение хранится только целиком: номер загрузки и маркировка
+	const none = new Map();
+	assert.deepEqual(['5', 'M0'], Object.values(toEdit({ mark: 'M', compareUpload: '5', compareMark: 'M0' }, none)).slice(-2));
+	for (const half of [{ compareUpload: '5' }, { compareMark: 'M0' }, { compareUpload: 'x', compareMark: 'M0' }]) {
+		const e = toEdit({ mark: 'M', ...half }, none);
+		assert.deepEqual([e.compareUpload, e.compareMark], [null, null], JSON.stringify(half));
+	}
+	assert.equal(toEdit({ mark: 'M', comment: 'Снизить калий' }, none).comment, 'Снизить калий');
+});
+
+test('разделы не считаются в итогах и идут в значения без статуса', async () => {
+	const withSection = [{ name: 'Макро', kind: 'section' }, ...elements];
+	const { samples } = buildSamples(await load(), { elements: withSection, common }, new Map(), new Map());
+	assert.equal(Object.values(samples[0].counts).reduce((a, b) => a + b, 0), elements.length);
+	const values = sampleValues(await load(), { elements: withSection, common }, 7);
+	assert.deepEqual(values[0], { name: 'Макро', section: true });
+	assert.equal(values[1].cell, 'Results!E4');
+	assert.equal(typeof values[1].value, 'number');
+});
+
+test('прошлое значение — по названию без тегов и регистра, иначе по ячейке', () => {
+	const current = [{ name: 'Макро', section: true }, { name: 'Калий', cell: 'Results!L4' }, { name: 'PO<sub>4</sub>', cell: 'Results!BL3' }, { name: 'Новый', cell: 'Results!ZZ4' }];
+	const previous = [{ name: 'калий ', cell: 'Results!M4', display: '400' }, { name: 'Фосфат', cell: 'Results!BL3', display: '0.1' }];
+	assert.deepEqual(pairPrevious(current, previous).map((p) => p && p.display), [null, '400', '0.1', null]);
+});
+
+test('подписи столбцов и их сдвиг между загрузками', async () => {
+	const workbook = await load();
+	const labels = columnLabels(workbook, elements);
+	assert.equal(labels['Results!E'], 'Na');
+	assert.equal(labels['Results!BL'], 'фосфат');
+	assert.equal(labels['Results!BN'], '');
+	const after = { ...labels, 'Results!E': 'Mg', 'Results!BN': 'нитрат' };
+	assert.deepEqual(labelChanges(labels, after, elements), [{ column: 'Results!E', name: 'Натрий', before: 'Na', after: 'Mg' }]);
 });
 
 // Маленькая книга под конкретный случай: строка 4 — шаблон, ниже пробы
