@@ -90,20 +90,22 @@
 					</div>
 
 					<template v-if="!isArchive">
+						<p class="dates-check" id="dates-check" v-if="datesToCheck">Дата отчёта и дата анализа перешли от прошлой загрузки — проверьте их.
+							<button class="link-btn" type="button" @click="datesToCheck = false">Даты верны</button></p>
 						<div class="report-grid common-grid" role="group" aria-label="Общие данные отчётов">
 							<div class="field">
 								<label for="rep-date">Дата отчёта</label>
 								<div class="with-btn">
-									<input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг"
-										:aria-invalid="isDate(common.date) ? 'false' : 'true'" aria-describedby="rep-date-hint">
+									<input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг" :class="{ 'to-check': datesToCheck }"
+										:aria-invalid="isDate(common.date) ? 'false' : 'true'" :aria-describedby="datesToCheck ? 'rep-date-hint dates-check' : 'rep-date-hint'">
 									<button class="btn" type="button" @click="setToday">Сегодня</button>
 								</div>
 								<span class="field-hint" id="rep-date-hint">{{ dateHint(common.date, true) }}</span>
 							</div>
 							<div class="field">
 								<label for="rep-analysed">Дата анализа</label>
-								<input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг"
-									:aria-invalid="isDate(common.dataAnalize) ? 'false' : 'true'" aria-describedby="rep-analysed-hint">
+								<input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг" :class="{ 'to-check': datesToCheck }"
+									:aria-invalid="isDate(common.dataAnalize) ? 'false' : 'true'" :aria-describedby="datesToCheck ? 'rep-analysed-hint dates-check' : 'rep-analysed-hint'">
 								<span class="field-hint" id="rep-analysed-hint">{{ dateHint(common.dataAnalize, false) }}</span>
 							</div>
 							<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
@@ -209,7 +211,12 @@
 								</div>
 							</div>
 							<div class="card-fields">
-								<label class="field"><span>№ отчёта</span><input class="input mono" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'№ отчёта, ' + s.mark"></label>
+								<div class="field">
+									<label :for="'num-' + s.row">№ отчёта</label>
+									<input class="input mono" :id="'num-' + s.row" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'№ отчёта, ' + s.mark"
+										:aria-invalid="numberProblems[s.mark] ? 'true' : 'false'" :aria-describedby="numberProblems[s.mark] ? 'num-hint-' + s.row : null">
+									<span class="field-hint" :id="'num-hint-' + s.row" v-if="numberProblems[s.mark]">{{ numberProblems[s.mark] }}</span>
+								</div>
 								<label class="field"><span>Заказчик</span><input class="input" v-model="sampleFields[s.mark].zakaz4ik" @input="touchSample(s.mark)" :aria-label="'Заказчик, ' + s.mark"></label>
 								<label class="field"><span>Дата отбора</span><input class="input mono" v-model="sampleFields[s.mark].dateOtb" @input="touchSample(s.mark)" placeholder="дд.мм.гггг" :aria-label="'Дата отбора, ' + s.mark"></label>
 								<label class="field"><span>Объём, л</span><input class="input mono" v-model="sampleFields[s.mark].obem" @input="touchSample(s.mark)" inputmode="decimal" :aria-label="'Объём аквариума, ' + s.mark"></label>
@@ -312,12 +319,14 @@
 					<label for="up-first">Первый № отчёта</label>
 					<span class="number-input">
 						<input class="input mono" id="up-first" v-model="counter.input" inputmode="numeric"
-							:aria-invalid="counter.error ? 'true' : 'false'" aria-describedby="up-first-hint">
+							:aria-invalid="counter.error ? 'true' : 'false'" aria-describedby="up-first-hint up-year">
 						<span class="mono" aria-hidden="true">-{{ String(counter.year).slice(-2) }}</span>
 					</span>
 					<span class="field-hint" id="up-first-hint" role="alert" v-if="counter.error">{{ counter.error }}</span>
 					<span class="hint" id="up-first-hint" v-else>Номер вида {{ counter.input || '240' }}-{{ String(counter.year).slice(-2) }} получит первая новая проба загружаемого файла.
 						Пробы из прошлой загрузки сохранят свои номера</span>
+					<span class="hint" id="up-year">Год {{ yearInfo.yy }} — {{ yearInfo.fromDate ? 'из даты отчёта ' + yearInfo.date : 'из сегодняшней даты: дата отчёта не задана' }}.</span>
+					<span class="warning" v-if="yearInfo.mismatch">Дата отчёта {{ yearInfo.year }} года, сейчас {{ yearInfo.now }}: номера получат -{{ yearInfo.yy }}. Поправьте дату отчёта у текущей загрузки, если файл этого года.</span>
 				</div>
 				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
 					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">

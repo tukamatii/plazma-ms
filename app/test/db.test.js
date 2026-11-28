@@ -309,6 +309,20 @@ test('перенумерация: подряд с первого, ручные �
 	assert.equal(store.getCounter()[2026], 10);
 });
 
+test('выданные номера: диапазон года, без своей загрузки, номер — с последней загрузкой', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2', 'M3'], year: 2026, first: 250 });
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M2', 'M4'], year: 2026 });
+	store.addUpload({ name: 'c.xlsx', xlsx: fixture, marks: ['M9'], year: 2025, first: 251 });
+	const all = store.takenNumbers(2026, 251, 99999);
+	assert.equal(all.count, 3);
+	assert.deepEqual(all.taken.map((x) => [x.number, x.uploadId]), [['251-26', b.id], ['252-26', a.id], ['253-26', b.id]]);
+	assert.equal(all.taken[0].name, 'b.xlsx');
+	// 251-26 перенесён в b из a: без b он всё равно выдан в a
+	assert.deepEqual(store.takenNumbers(2026, 251, 253, b.id).taken.map((x) => [x.number, x.uploadId]), [['251-26', a.id], ['252-26', a.id]]);
+	assert.equal(store.takenNumbers(2026, 300, 400).count, 0);
+});
+
 test('схема 2 из 2.2.0-rc дополняется номерами, счёт продолжает номер из rep.json', (t) => {
 	const dataDir = tempDir(t);
 	const old = openStore({ dataDir, defaultsDir });

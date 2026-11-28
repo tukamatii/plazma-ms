@@ -343,6 +343,16 @@ app.put('/api/uploads/:id/common', express.json({ limit: '10kb' }), (req, res) =
 	res.json({ rev: saved });
 });
 
+// Уже выданные номера диапазона — для предупреждения перед загрузкой и перенумерацией
+app.get('/api/numbers/taken', (req, res) => {
+	const int = (v) => (/^\d{1,5}$/.test(String(v ?? '')) ? Number(v) : null);
+	const year = int(req.query.year), from = int(req.query.from), to = int(req.query.to);
+	const exclude = req.query.exclude === undefined ? null : positiveInt(req.query.exclude);
+	const valid = year >= 2000 && year <= 2099 && validNumber(from) && validNumber(to) && from <= to && (req.query.exclude === undefined || exclude);
+	if (!valid) return fail(res, 400, 'Неверный диапазон номеров');
+	res.json(store.takenNumbers(year, from, to, exclude));
+});
+
 // Номера текущей загрузки заново: неудалённые пробы по порядку строк, с first
 app.post('/api/uploads/:id/renumber', express.json({ limit: '10kb' }), async (req, res) => {
 	const first = isObject(req.body) ? req.body.first : undefined;
