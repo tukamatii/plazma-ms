@@ -342,6 +342,32 @@ describe('сервер: вход, защита, настройки, пробы, 
 		await s.json('PATCH', url, { body: { edits: [{ mark, compareUpload: '', compareMark: '' }] } });
 	});
 
+	test('общие поля архива правятся только у него, устаревшая правка — 409', async () => {
+		const url = `/api/uploads/${first.id}/common`;
+		const before = (await s.json('GET', `/api/uploads/${first.id}/samples`)).body;
+		assert.equal(before.snapshotRev, 0);
+		const { body: settings } = await s.json('GET', '/api/settings');
+
+		const saved = await s.json('PUT', url, { body: { common: { date: '25.11.2026', dataAnalize: '21.11.2026', pribor: 'Архивный' }, rev: 0 } });
+		assert.deepEqual(saved, { status: 200, body: { rev: 1 } });
+		const after = (await s.json('GET', `/api/uploads/${first.id}/samples`)).body;
+		assert.deepEqual([after.snapshotRev, after.snapshotCommon.date, after.snapshotCommon.pribor, after.snapshotCommon.markRow], [1, '25.11.2026', 'Архивный', before.snapshotCommon.markRow]);
+		assert.equal((await s.json('GET', `/api/uploads/${first.id}/samples?settings=current`)).body.snapshotRev, null);
+		assert.deepEqual((await s.json('GET', '/api/settings')).body.common, settings.common);
+		assert.equal((await s.request('GET', `/api/uploads/${first.id}/samples/${after.samples[0].row}/pdf`)).status, 200);
+
+		const stale = await s.json('PUT', url, { body: { common: { pribor: 'Другой' }, rev: 0 } });
+		assert.deepEqual(stale, { status: 409, body: { message: 'Общие поля этой загрузки изменили в другой вкладке. Обновите страницу, чтобы увидеть их', conflict: 'archiveCommon' } });
+		assert.equal((await s.json('GET', `/api/uploads/${first.id}/samples`)).body.snapshotCommon.pribor, 'Архивный');
+
+		const current = await s.json('PUT', `/api/uploads/${second.id}/common`, { body: { common: { pribor: 'x' }, rev: 0 } });
+		assert.deepEqual([current.status, current.body.conflict], [409, 'current']);
+		assert.equal((await s.json('PUT', '/api/uploads/999/common', { body: { common: {}, rev: 0 } })).status, 404);
+		for (const body of [{ rev: 1 }, { common: [], rev: 1 }, { common: {}, rev: 1.5 }, { common: {}, rev: -1 }, ['x']]) {
+			assert.equal((await s.json('PUT', url, { body })).status, 400, JSON.stringify(body));
+		}
+	});
+
 	test('общий PDF; ни одной отмеченной пробы — 409', async () => {
 		const all = await s.request('GET', `/api/uploads/${second.id}/pdf`);
 		assert.equal(all.status, 200);

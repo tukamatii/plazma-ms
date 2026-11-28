@@ -23,6 +23,9 @@ const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) })
 const json = (v) => JSON.stringify(v);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
 const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include', 'comment', 'compareUpload', 'compareMark'];
+// общие поля, которые правятся у архивной загрузки в режиме «на момент загрузки»
+const ARCHIVE_FIELDS = ['date', 'dataAnalize', 'pribor'];
+const archiveCommon = (common) => Object.fromEntries(ARCHIVE_FIELDS.map((f) => [f, common[f] ?? '']));
 const TABS = ['history', 'upload', 'elements'];
 const tabFromHash = () => TABS.find((t) => location.hash === '#' + t) || 'history';
 const PLURAL = new Intl.PluralRules('ru');
@@ -99,6 +102,8 @@ createApp({
 		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
 		sampleFields: {},
 		dirtyMarks: new Set(),
+		// общие поля открытого архива из его снимка; saved — то, что лежит на сервере
+		archive: { id: null, common: {}, rev: 0, saved: '' },
 		save: { state: 'idle', error: '', timer: null, pending: null, queued: false, retry: 0, conflict: false },
 		sessionExpired: false,
 		upload: { busy: false, name: '', error: '', labelChanges: [] },
@@ -125,8 +130,11 @@ createApp({
 		dirtySettings() {
 			return json(this.common) !== this.saved.common || this.elementsJson !== this.saved.elements;
 		},
+		dirtyArchive() {
+			return this.archive.id !== null && json(this.archive.common) !== this.archive.saved;
+		},
 		dirty() {
-			return this.dirtySettings || this.dirtyMarks.size > 0 || !!this.save.timer || !!this.save.pending || this.save.state === 'error';
+			return this.dirtySettings || this.dirtyArchive || this.dirtyMarks.size > 0 || !!this.save.timer || !!this.save.pending || this.save.state === 'error';
 		},
 		allSamples() {
 			return this.sampleData ? this.sampleData.samples : [];
@@ -145,6 +153,11 @@ createApp({
 		},
 		isArchive() {
 			return !!this.selectedUpload && !this.selectedUpload.current;
+		},
+		// что показывают поля архива: в «текущие» — живые общие поля, их не правят
+		archiveView() {
+			if (this.settingsMode === 'current') return archiveCommon(this.common);
+			return this.archive.id === this.uploadId ? this.archive.common : null;
 		},
 		includedCount() {
 			return this.samples.filter((s) => this.sampleFields[s.mark] && this.sampleFields[s.mark].include).length;
@@ -216,6 +229,7 @@ createApp({
 			this.loaded = true;
 			await nextTick();
 			this.$watch(() => [json(this.common), this.elementsJson], () => this.dirtySettings && this.scheduleSave());
+			this.$watch(() => json(this.archive.common), () => this.dirtyArchive && this.scheduleSave());
 		} catch (e) {
 			if (e instanceof AuthError) return location.replace('/login');
 			this.save.state = 'error';
@@ -275,6 +289,11 @@ createApp({
 			if (id !== this.uploadId) return;
 			for (const s of data.samples) {
 				if (!this.dirtyMarks.has(s.mark)) this.sampleFields[s.mark] = Object.fromEntries(SAMPLE_FIELDS.map((f) => [f, s[f]]));
+			}
+			// несохранённую правку архива не затираем данными с сервера
+			if (data.snapshotCommon && !(this.archive.id === id && this.dirtyArchive)) {
+				const common = archiveCommon(data.snapshotCommon);
+				this.archive = { id, common, rev: data.snapshotRev, saved: json(common) };
 			}
 			this.sampleData = data;
 		},
@@ -351,6 +370,10 @@ createApp({
 			await this.loadSamples();
 		},
 		async setSettingsMode(mode) {
+			if (!(await this.saveNow())) {
+				this.showToast('Сначала нужно сохранить правки: ' + this.save.error);
+				return;
+			}
 			this.settingsMode = mode;
 			this.updateUrl();
 			await this.loadSamples();
@@ -502,7 +525,8 @@ createApp({
 			if (elementsJson !== this.saved.elements) Object.assign(body, { elements: JSON.parse(elementsJson), elementsRev: this.elementsRev });
 			const sent = new Map([...this.dirtyMarks].map((mark) => [mark, json(this.sampleFields[mark])]));
 			const uploadId = this.uploadId;
-			if (!body.common && !body.elements && !sent.size) {
+			const archive = this.dirtyArchive ? this.archive : null, archiveJson = json(this.archive.common);
+			if (!body.common && !body.elements && !sent.size && !archive) {
 				if (this.save.state === 'saving') this.save.state = 'saved';
 				return;
 			}
@@ -519,6 +543,11 @@ createApp({
 					const edits = [...sent.keys()].map((mark) => ({ mark, ...this.sampleFields[mark] }));
 					await api('PATCH', `/api/uploads/${uploadId}/samples`, { edits });
 					for (const [mark, sentJson] of sent) if (json(this.sampleFields[mark]) === sentJson) this.dirtyMarks.delete(mark);
+				}
+				if (archive) {
+					const { rev } = await api('PUT', `/api/uploads/${archive.id}/common`, { common: JSON.parse(archiveJson), rev: archive.rev });
+					archive.rev = rev;
+					archive.saved = archiveJson;
 				}
 				// пороги и поиск проб меняют список и итоги; поиск проб — ещё и число проб текущей загрузки
 				if (body.common || body.elements) await this.loadSamples();
@@ -560,7 +589,7 @@ createApp({
 		},
 		// Сохраняет всё несохранённое прямо сейчас; false — если сохранить не удалось
 		async saveNow() {
-			for (let i = 0; i < 5 && (this.dirtySettings || this.dirtyMarks.size || this.save.timer || this.save.pending); i++) {
+			for (let i = 0; i < 5 && (this.dirtySettings || this.dirtyArchive || this.dirtyMarks.size || this.save.timer || this.save.pending); i++) {
 				await this.flushSave();
 				if (this.save.state === 'error') return false;
 			}

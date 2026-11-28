@@ -8,6 +8,8 @@ const path = require('path');
 const SCHEMA_VERSION = 4;
 const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits', 'kind', 'optional'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
+// у архива правятся только поля шапки отчёта; поиск проб снимка остаётся как был
+const ARCHIVE_COMMON_FIELDS = ['date', 'dataAnalize', 'pribor'];
 const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'comment', 'compareUpload', 'compareMark'];
 const MAX_COMMENT = 2000;
 const MAX_ELEMENTS = 500;
@@ -328,8 +330,21 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		if (!row || row.snapshot === null) return { elements: live.elements, common: live.common, mode: 'live' };
 		if (mode === 'current') return { elements: live.elements, common: live.common, mode: 'current' };
 		const snapshot = JSON.parse(row.snapshot);
-		return { elements: snapshot.elements, common: snapshot.common, mode: 'snapshot' };
+		return { elements: snapshot.elements, common: snapshot.common, commonRev: snapshot.commonRev ?? 0, mode: 'snapshot' };
 	};
+
+	// Правка общих полей отчёта в снимке архива: пороги и поиск проб снимка не трогаются.
+	// null — загрузки нет; у текущей снимка нет, её поля живые
+	const saveSnapshotCommon = (uploadId, common, rev) => transaction(() => {
+		const row = db.prepare('SELECT snapshot FROM uploads WHERE id = ?').get(uploadId);
+		if (!row) return null;
+		if (row.snapshot === null) throw new ConflictError('current');
+		const snapshot = JSON.parse(row.snapshot);
+		if ((snapshot.commonRev ?? 0) !== rev) throw new ConflictError('archiveCommon');
+		const next = { ...snapshot, common: { ...snapshot.common, ...pick(common, ARCHIVE_COMMON_FIELDS) }, commonRev: rev + 1 };
+		db.prepare('UPDATE uploads SET snapshot = ? WHERE id = ?').run(JSON.stringify(next), uploadId);
+		return rev + 1;
+	});
 
 	const deleteUpload = (id) => {
 		const deleted = transaction(() => {
@@ -406,6 +421,7 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		getCounter,
 		setCounter,
 		settingsFor,
+		saveSnapshotCommon,
 		deleteUpload,
 		currentUploadId,
 		getEdits,
