@@ -1,0 +1,51 @@
+---
+http:
+  routers:
+    plazma:
+      rule: 'Host(`{{ env "DOMAIN" }}`) || Host(`www.{{ env "DOMAIN" }}`)'
+      entryPoints:
+        - "websecure"
+      middlewares:
+        - "plazma-www"
+        - "plazma-ratelimit"
+        - "plazma-inflight"
+        - "plazma-body"
+        - "plazma-headers"
+      service: "plazma"
+      tls:
+        certResolver: "le"
+
+  services:
+    plazma:
+      loadBalancer:
+        servers:
+          - url: "http://plazma:3001"
+
+  middlewares:
+    plazma-www:
+      redirectRegex:
+        regex: '^https://www\.(.+)'
+        replacement: 'https://${1}'
+        permanent: true
+    plazma-ratelimit:
+      rateLimit:
+        average: 20
+        burst: 60
+    plazma-inflight:
+      inFlightReq:
+        amount: 10
+    plazma-body:
+      buffering:
+        maxRequestBodyBytes: 20971520
+    plazma-headers:
+      headers:
+        stsSeconds: 31536000
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+
+tls:
+  options:
+    default:
+      minVersion: "VersionTLS12"
+      sniStrict: true

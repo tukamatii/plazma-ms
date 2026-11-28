@@ -1,0 +1,5 @@
+.env
+data/
+traefik/acme/
+traefik/logs/
+node_modules/

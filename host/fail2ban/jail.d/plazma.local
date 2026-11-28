@@ -1,0 +1,32 @@
+# Ubuntu 24.04 defaults-debian.conf sets backend = systemd and banaction = nftables:
+# file-based jails need backend = auto, Docker traffic needs iptables in DOCKER-USER.
+[DEFAULT]
+bantime = 1h
+findtime = 10m
+maxretry = 5
+ignoreip = 127.0.0.1/8 ::1 10.255.254.0/28
+
+[sshd]
+enabled = true
+backend = systemd
+
+[traefik-auth]
+enabled = true
+backend = auto
+filter = traefik-auth
+logpath = /opt/plazma/traefik/logs/access.log
+port = http,https
+banaction = iptables-multiport
+chain = DOCKER-USER
+maxretry = 10
+
+[recidive]
+enabled = true
+backend = auto
+logpath = /var/log/fail2ban.log
+banaction = iptables-allports
+action = %(action_)s
+         iptables-allports[name=recidive-docker, chain=DOCKER-USER]
+bantime = 1w
+findtime = 1d
+maxretry = 5

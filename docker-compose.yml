@@ -1,0 +1,112 @@
+---
+services:
+  traefik:
+    image: "traefik:v3.7.20"
+    container_name: "plazma-traefik"
+    hostname: "plazma-traefik"
+    restart: "always"
+    command:
+      - "--global.sendAnonymousUsage=false"
+      - "--global.checkNewVersion=false"
+      - "--log.level=INFO"
+      - "--accesslog=true"
+      - "--accesslog.format=json"
+      - "--accesslog.filepath=/logs/access.log"
+      - "--accesslog.fields.headers.defaultmode=drop"
+      - "--ping=true"
+      - "--api.dashboard=false"
+      - "--providers.file.filename=/etc/traefik/dynamic.yml"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--entrypoints.web.http.redirections.entryPoint.permanent=true"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.transport.respondingTimeouts.readTimeout=60s"
+      - "--entrypoints.websecure.transport.respondingTimeouts.writeTimeout=60s"
+      - "--entrypoints.websecure.transport.respondingTimeouts.idleTimeout=60s"
+      - "--certificatesresolvers.le.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.le.acme.storage=/acme/acme.json"
+      - "--certificatesresolvers.le.acme.httpchallenge=true"
+      - "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web"
+    environment:
+      DOMAIN: "${DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro"
+      - "./traefik/acme:/acme"
+      - "./traefik/logs:/logs"
+    networks:
+      - "plazma-network"
+    depends_on:
+      - "plazma"
+    read_only: true
+    cap_drop:
+      - "ALL"
+    cap_add:
+      - "NET_BIND_SERVICE"
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        limits:
+          memory: "128M"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: "30s"
+      timeout: "5s"
+      retries: 3
+      start_period: "10s"
+
+  plazma:
+    build: "."
+    image: "plazma:1.1.0"
+    container_name: "plazma"
+    hostname: "plazma"
+    restart: "always"
+    environment:
+      BASIC_AUTH_USER: "${BASIC_AUTH_USER}"
+      BASIC_AUTH_PASSWORD: "${BASIC_AUTH_PASSWORD}"
+      NODE_OPTIONS: "--max-old-space-size=128"
+    volumes:
+      - "./data:/app/data"
+    networks:
+      - "plazma-network"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=128m"
+      - "/home/node:size=16m,uid=1000,gid=1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        limits:
+          memory: "512M"
+          pids: 256
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/healthz"]
+      interval: "30s"
+      timeout: "5s"
+      retries: 3
+      start_period: "10s"
+      start_interval: "2s"
+
+networks:
+  plazma-network:
+    driver: "bridge"
+    ipam:
+      config:
+        - subnet: "10.255.254.0/28"
