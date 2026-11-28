@@ -169,8 +169,8 @@ const FUNCTIONS = {
 		const nums = nonEmpty(numbersOf(values), '#DIV/0!');
 		return nums.reduce((s, v) => s + v, 0) / nums.length;
 	},
-	MIN: (values) => Math.min(...nonEmpty(numbersOf(values), '#VALUE!')),
-	MAX: (values) => Math.max(...nonEmpty(numbersOf(values), '#VALUE!')),
+	MIN: (values) => nonEmpty(numbersOf(values), '#VALUE!').reduce((a, b) => Math.min(a, b)),
+	MAX: (values) => nonEmpty(numbersOf(values), '#VALUE!').reduce((a, b) => Math.max(a, b)),
 	ROUND: ([x, digits]) => round(toNumber(x), Math.trunc(toNumber(digits))),
 	INT: ([x]) => Math.floor(toNumber(x)),
 	ABS: ([x]) => Math.abs(toNumber(x)),

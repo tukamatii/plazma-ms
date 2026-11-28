@@ -180,6 +180,21 @@ test('бюджет чтений: цепочка формул по большим
 	assert.ok(Date.now() - started < 2000);
 });
 
+test('бюджет действует и внутри одной формулы с множеством диапазонов', () => {
+	const ranges = Array(30).fill('D1:J1400').join(',');
+	const workbook = tinyBook((sheet) => {
+		for (let r = 1; r <= 1400; r++) for (const c of 'DEFGHIJ') sheet.getCell(c + r).value = 1;
+		sheet.getCell('BK3').value = { formula: `IFERROR(SUM(${ranges}), 0)`, result: 0 };
+		sheet.getCell('BL3').value = { formula: `MAX(${ranges.split(',').slice(0, 5).join(',')})`, result: 0 };
+		sheet.getCell('A1500').value = 'проба';
+	});
+	const started = Date.now();
+	const read = cellReader(workbook, common, 1500);
+	assert.equal(read('Results', 'BK', '3'), null, '30 × 9800 чтений больше бюджета');
+	assert.equal(cellReader(workbook, common, 1500)('Results', 'BL', '3'), 1, '5 × 9800 укладывается, MAX без spread');
+	assert.ok(Date.now() - started < 3000, `${Date.now() - started} мс`);
+});
+
 test('ошибка и цикл считаются один раз, а не экспоненциально', () => {
 	const workbook = tinyBook((sheet) => {
 		for (let k = 1; k < 40; k++) sheet.getCell('C' + k).value = { formula: `IFERROR(C${k + 1}+C${k + 1}, C${k + 1}*2)`, result: 0 };

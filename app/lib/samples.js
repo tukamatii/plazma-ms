@@ -63,8 +63,10 @@ const cellReader = (workbook, common, sampleRow) => {
 
 	const values = new Map(), errors = new Map(), inProgress = new Set();
 	let reads = 0;
+	// depth 0 — ячейка элемента: их число ограничено списком элементов, поэтому они читаются всегда
 	const read = (page, col, row, depth) => {
 		reads++;
+		if (depth > 0 && reads > MAX_CELL_READS) throw new BudgetExceeded();
 		if (depth > MAX_FORMULA_DEPTH) throw new FormulaError('#REF!');
 		const actualRow = page === common.markPage && Number(row) === templateRow ? sampleRow : row;
 		const key = `${page}!${col}!${actualRow}`;
