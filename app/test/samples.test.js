@@ -230,6 +230,18 @@ test('дубли маркировки делят правки', () => {
 	assert.deepEqual(samples.map((s) => [s.row, s.obem, s.dateOtb]), [[7, '50', '01.12.2026'], [8, '50', '01.12.2026']]);
 });
 
+test('удалённая проба: только строка с той же маркировкой', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('A7').value = '1М1.12.2026 Иванов';
+		sheet.getCell('A8').value = '1М1.12.2026 Иванов';
+		sheet.getCell('A9').value = '1М2.12.2026 Петров';
+	});
+	const deleted = new Map([[8, '1М1.12.2026 Иванов'], [9, 'другая маркировка']]);
+	const { samples } = buildSamples(workbook, { elements: [], common }, new Map(), deleted);
+	assert.deepEqual(samples.map((s) => [s.row, s.deleted]), [[7, false], [8, true], [9, false]]);
+	assert.equal(buildSamples(workbook, { elements: [], common }, new Map()).samples[1].deleted, false);
+});
+
 test('PDF пробы собирается', async () => {
 	const workbook = await load();
 	const [sample] = buildSamples(workbook, { elements, common }, new Map()).samples;

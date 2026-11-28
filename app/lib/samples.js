@@ -104,21 +104,22 @@ const countStatuses = (results) => {
 	return counts;
 };
 
-const withEdits = (sample, edits) => {
+// deleted — row → маркировка удалённых проб; проба скрыта, только если в её строке та же маркировка
+const withEdits = (sample, edits, deleted = new Map()) => {
 	const defaults = parseMark(sample.mark);
 	const edit = edits.get(sample.mark) || {};
 	const fields = Object.fromEntries(EDIT_FIELDS.map((f) => [f, edit[f] ?? defaults[f]]));
-	return { ...sample, ...fields, include: !edit.skip };
+	return { ...sample, ...fields, include: !edit.skip, deleted: deleted.get(sample.row) === sample.mark };
 };
 
 // Пробы с правками и итогом по статусам элементов
-const buildSamples = (workbook, { elements, common }, edits) => {
+const buildSamples = (workbook, { elements, common }, edits, deleted) => {
 	const { samples, warning } = findSamples(workbook, common);
 	return {
 		warning,
 		samples: samples.map((sample) => {
 			const read = cellReader(workbook, common, sample.row);
-			return { ...withEdits(sample, edits), counts: countStatuses(elements.map((dia) => computeDia(dia, read))) };
+			return { ...withEdits(sample, edits, deleted), counts: countStatuses(elements.map((dia) => computeDia(dia, read))) };
 		}),
 	};
 };

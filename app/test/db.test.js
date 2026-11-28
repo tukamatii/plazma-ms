@@ -133,6 +133,56 @@ test('пустое сохранение ничего не меняет, прав
 	assert.equal(store.deleteUpload(999), false);
 });
 
+test('удалённые пробы: по строке, не переходят в новую загрузку, уходят с загрузкой', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2'] });
+	assert.equal(a.sampleCount, 2);
+	store.deleteSample(a.id, 7, 'M1');
+	store.deleteSample(a.id, 8, 'M2');
+	store.deleteSample(a.id, 8, 'M2-новая');
+	assert.deepEqual([...store.getDeleted(a.id)], [[7, 'M1'], [8, 'M2-новая']]);
+	store.restoreSample(a.id, 7);
+	assert.deepEqual([...store.getDeleted(a.id)], [[8, 'M2-новая']]);
+	store.setSampleCount(a.id, 1);
+	assert.equal(store.getUploadMeta(a.id).sampleCount, 1);
+
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M2'] });
+	assert.equal(store.getDeleted(b.id).size, 0);
+	assert.deepEqual(store.listUploads().map((u) => u.sampleCount), [1, 1]);
+	store.deleteUpload(a.id);
+	assert.equal(store.db.prepare('SELECT count(*) AS n FROM deleted_samples').get().n, 0);
+});
+
+test('схема 1 переходит в 2 без потерь, повторный старт ничего не меняет', (t) => {
+	const dataDir = tempDir(t);
+	const { DatabaseSync } = require('node:sqlite');
+	const old = new DatabaseSync(path.join(dataDir, 'plazma.db'));
+	old.exec(`
+		CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, rev INTEGER NOT NULL);
+		CREATE TABLE uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, uploaded_at TEXT NOT NULL,
+			size INTEGER NOT NULL, xlsx BLOB NOT NULL, snapshot TEXT);
+		CREATE TABLE sample_edits (upload_id INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE, mark TEXT NOT NULL,
+			number TEXT, zakaz4ik TEXT, dateOtb TEXT, obem TEXT, skip INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (upload_id, mark));
+		INSERT INTO settings VALUES ('elements', '[{"name":"Натрий"}]', 4), ('common', '{"markRow":"4"}', 2);
+		INSERT INTO uploads (name, uploaded_at, size, xlsx) VALUES ('old.xlsx', '2026-11-20T10:00:00.000Z', 3, x'010203');
+		INSERT INTO sample_edits (upload_id, mark, obem) VALUES (1, 'M1', '90');
+		PRAGMA user_version = 1;
+	`);
+	old.close();
+
+	for (let i = 0; i < 2; i++) {
+		const store = openStore({ dataDir, defaultsDir });
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 2);
+		assert.deepEqual(store.listUploads().map((u) => [u.name, u.sampleCount]), [['old.xlsx', null]]);
+		assert.equal(store.getEdits(1).get('M1').obem, '90');
+		assert.deepEqual([store.getSettings().elementsRev, store.getSettings().elements[0].name], [4, 'Натрий']);
+		store.deleteSample(1, 7, 'M1');
+		store.close();
+	}
+	const store = open(t, dataDir);
+	assert.deepEqual([...store.getDeleted(1)], [[7, 'M1']]);
+});
+
 test('база неизвестной версии схемы — ошибка при открытии', (t) => {
 	const dataDir = tempDir(t);
 	open(t, dataDir).db.exec('PRAGMA user_version = 99');

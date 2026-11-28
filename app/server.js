@@ -67,6 +67,15 @@ const forgetDeletedWorkbooks = () => {
 	for (const id of workbooks.keys()) if (!store.getUploadMeta(id)) workbooks.delete(id);
 };
 
+// Число проб для списка загрузок — по собственным настройкам загрузки, а не по переключателю
+// «текущие»; считается там, где книга уже прочитана
+const countSamples = (id, workbook) => {
+	const deleted = store.getDeleted(id);
+	const count = findSamples(workbook, store.settingsFor(id).common).samples.filter((s) => deleted.get(s.row) !== s.mark).length;
+	store.setSampleCount(id, count);
+	return count;
+};
+
 // PDF собираются по одному; больше трёх в очереди — «занято», чтобы не упереться в лимит памяти.
 // Выгрузка всех проб — одна задача, и одновременно идёт только одна
 let pdfChain = Promise.resolve(), pdfWaiting = 0, batchRunning = false;
@@ -173,18 +182,32 @@ const CONFLICT_TEXT = {
 	common: 'Общие поля изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
 };
 const validPart = (value, rev, check) => value === undefined || (check(value) && Number.isInteger(rev));
-app.put('/api/settings', express.json({ limit: '1mb' }), (req, res) => {
+const MARK_FIELDS = ['markPage', 'markCol', 'markRow'];
+app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res) => {
 	const body = isObject(req.body) ? req.body : {};
 	const { common, commonRev, elements, elementsRev } = body;
 	const valid = validPart(common, commonRev, isObject)
 		&& validPart(elements, elementsRev, (v) => Array.isArray(v) && v.length <= 500 && v.every(isObject));
 	if (!valid) return fail(res, 400, 'Неверный формат настроек');
+	const before = store.getSettings().common;
+	let revs;
 	try {
-		res.json(store.saveSettings({ common, commonRev, elements, elementsRev }));
+		revs = store.saveSettings({ common, commonRev, elements, elementsRev });
 	} catch (e) {
 		if (e instanceof ConflictError) return res.status(409).json({ message: CONFLICT_TEXT[e.part], conflict: e.part });
 		throw e;
 	}
+	// поиск проб поменялся — у текущей загрузки другое число проб в истории
+	const current = store.currentUploadId();
+	if (common && current && MARK_FIELDS.some((f) => String(common[f] ?? '') !== before[f])) {
+		// настройки уже записаны: ошибка подсчёта не должна выглядеть как несохранённые правки
+		try {
+			countSamples(current, await loadWorkbook(current));
+		} catch (e) {
+			console.error('sample count', e.message);
+		}
+	}
+	res.json(revs);
 });
 
 app.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
@@ -234,22 +257,23 @@ const uploadContext = async (req) => {
 	const settings = store.settingsFor(id, req.query.settings === 'current' ? 'current' : 'snapshot');
 	return { meta, settings, workbook: await loadWorkbook(id) };
 };
+const DELETED = 'Проба удалена. Верните её в списке удалённых';
 const sampleOf = (ctx, rowParam) => {
 	const row = positiveInt(rowParam);
 	const sample = row && findSample(ctx.workbook, ctx.settings.common, row);
-	return sample ? withEdits(sample, store.getEdits(ctx.meta.id)) : null;
+	return sample ? withEdits(sample, store.getEdits(ctx.meta.id), store.getDeleted(ctx.meta.id)) : null;
 };
 const includedSamples = (ctx) => {
-	const edits = store.getEdits(ctx.meta.id);
-	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits)).filter((s) => s.include);
+	const edits = store.getEdits(ctx.meta.id), deleted = store.getDeleted(ctx.meta.id);
+	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits, deleted)).filter((s) => s.include && !s.deleted);
 };
 
 app.get('/api/uploads/:id/samples', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
-	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id));
+	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id), store.getDeleted(ctx.meta.id));
 	res.json({
-		upload: ctx.meta,
+		upload: { ...ctx.meta, sampleCount: countSamples(ctx.meta.id, ctx.workbook) },
 		samples,
 		warning,
 		settingsMode: ctx.settings.mode,
@@ -267,11 +291,25 @@ app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res)
 	res.status(204).end();
 });
 
+// Удаление скрывает пробу только в этой загрузке; маркировка — та, что видел лаборант
+for (const action of ['delete', 'restore']) {
+	app.post(`/api/uploads/:id/samples/:row/${action}`, express.json({ limit: '10kb' }), async (req, res) => {
+		const id = positiveInt(req.params.id), row = positiveInt(req.params.row);
+		if (!id || !row || !store.getUploadMeta(id)) return fail(res, 404, GONE);
+		const mark = isObject(req.body) ? req.body.mark : null;
+		if (typeof mark !== 'string' || mark.length > 500) return fail(res, 400, 'Неверный формат');
+		if (action === 'delete') store.deleteSample(id, row, mark.trim());
+		else store.restoreSample(id, row);
+		res.json({ sampleCount: countSamples(id, await loadWorkbook(id)) });
+	});
+}
+
 app.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
 	const sample = sampleOf(ctx, req.params.row);
 	if (!sample) return fail(res, 404, 'Такой пробы нет');
+	if (sample.deleted) return fail(res, 404, DELETED);
 	res.json({ row: sample.row, mark: sample.mark, values: sampleValues(ctx.workbook, ctx.settings, sample.row) });
 });
 
@@ -291,6 +329,7 @@ app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	if (!ctx) return failText(res, 404, GONE);
 	const sample = sampleOf(ctx, req.params.row);
 	if (!sample) return failText(res, 404, 'Такой пробы нет.');
+	if (sample.deleted) return failText(res, 404, DELETED);
 	try {
 		const pdf = await serialPdf(() => renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) }));
 		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(reportName(sample.mark)) + '.pdf', fallback: 'report.pdf' });

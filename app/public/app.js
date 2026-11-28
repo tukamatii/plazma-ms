@@ -23,9 +23,13 @@ const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) })
 const json = (v) => JSON.stringify(v);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
 const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include'];
+const TABS = ['history', 'upload', 'elements'];
+const tabFromHash = () => TABS.find((t) => location.hash === '#' + t) || 'history';
+const PLURAL = new Intl.PluralRules('ru');
+const SAMPLE_WORDS = { one: 'проба', few: 'пробы', many: 'проб', other: 'пробы' };
 const WARNINGS = {
 	'bad-template': 'Строка-шаблон должна быть номером строки, например 4.',
-	'sheet-missing': 'В файле нет листа «{sheet}». Проверьте лист в шаге 1.',
+	'sheet-missing': 'В файле нет листа «{sheet}». Проверьте лист на вкладке «Новая загрузка».',
 	'too-many': 'В файле больше 200 проб — показаны первые 200.',
 };
 
@@ -58,7 +62,7 @@ const fileNameFrom = (res, fallback) => {
 createApp({
 	data: () => ({
 		loaded: false,
-		tab: location.hash === '#elements' ? 'elements' : 'samples',
+		tab: tabFromHash(),
 		common: {},
 		commonRev: 0,
 		arrDiagram: [],
@@ -70,6 +74,7 @@ createApp({
 		uploadId: null,
 		settingsMode: 'snapshot',
 		sampleData: null,
+		showDeleted: false,
 		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
 		sampleFields: {},
 		dirtyMarks: new Set(),
@@ -98,11 +103,20 @@ createApp({
 		dirty() {
 			return this.dirtySettings || this.dirtyMarks.size > 0 || !!this.save.timer || !!this.save.pending || this.save.state === 'error';
 		},
-		samples() {
+		allSamples() {
 			return this.sampleData ? this.sampleData.samples : [];
+		},
+		samples() {
+			return this.allSamples.filter((s) => !s.deleted);
+		},
+		deletedSamples() {
+			return this.allSamples.filter((s) => s.deleted);
 		},
 		selectedUpload() {
 			return this.uploads.find((u) => u.id === this.uploadId) || null;
+		},
+		currentUpload() {
+			return this.uploads.find((u) => u.current) || null;
 		},
 		isArchive() {
 			return !!this.selectedUpload && !this.selectedUpload.current;
@@ -134,6 +148,7 @@ createApp({
 			const wanted = Number(params.get('upload'));
 			this.uploadId = (this.uploads.find((u) => u.id === wanted) || this.uploads[0] || {}).id ?? null;
 			this.settingsMode = params.get('settings') === 'current' ? 'current' : 'snapshot';
+			if (!this.uploads.length && !location.hash) this.tab = 'upload';
 			await this.loadSamples();
 			this.loaded = true;
 			await nextTick();
@@ -151,7 +166,7 @@ createApp({
 		window.addEventListener('online', () => this.save.state === 'error' && this.flushSave());
 		// вкладка, к которой вернулись, перечитывает то, что могли поменять в другой
 		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
-		window.addEventListener('hashchange', () => (this.tab = location.hash === '#elements' ? 'elements' : 'samples'));
+		window.addEventListener('hashchange', () => (this.tab = tabFromHash()));
 		// файл, брошенный мимо зоны загрузки, браузер иначе откроет вместо страницы
 		const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
 		window.addEventListener('dragover', (e) => isFileDrag(e) && e.preventDefault());
@@ -187,6 +202,7 @@ createApp({
 				if (e.status === 404) return this.uploadGone(e.message);
 				throw e;
 			}
+			this.setSampleCount(id, data.upload.sampleCount);
 			if (id !== this.uploadId) return;
 			for (const s of data.samples) {
 				if (!this.dirtyMarks.has(s.mark)) this.sampleFields[s.mark] = Object.fromEntries(SAMPLE_FIELDS.map((f) => [f, s[f]]));
@@ -219,15 +235,14 @@ createApp({
 			if (this.isArchive) params.set('upload', this.uploadId);
 			if (this.isArchive && this.settingsMode === 'current') params.set('settings', 'current');
 			const query = params.toString();
-			history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + (this.tab === 'elements' ? '#elements' : ''));
+			history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + (this.tab === 'history' ? '' : '#' + this.tab));
 		},
 		setTab(tab) {
 			this.tab = tab;
 			this.updateUrl();
 		},
 		switchTab(dir) {
-			const tabs = ['samples', 'elements'];
-			const next = tabs[(tabs.indexOf(this.tab) + dir + tabs.length) % tabs.length];
+			const next = TABS[(TABS.indexOf(this.tab) + dir + TABS.length) % TABS.length];
 			this.setTab(next);
 			nextTick(() => this.$refs['tab-' + next]?.focus());
 		},
@@ -236,10 +251,12 @@ createApp({
 				this.showToast('Сначала нужно сохранить правки: ' + this.save.error);
 				return;
 			}
+			if (id === this.uploadId && this.sampleData) return;
 			this.uploadId = id;
 			this.settingsMode = 'snapshot';
 			this.sampleFields = {};
 			this.sampleData = null;
+			this.showDeleted = false;
 			this.updateUrl();
 			await this.loadSamples();
 		},
@@ -262,6 +279,51 @@ createApp({
 			}
 		},
 
+		setSampleCount(id, count) {
+			const upload = this.uploads.find((u) => u.id === id);
+			if (upload) upload.sampleCount = count;
+		},
+		// Удаление сразу уходит на сервер; uploadId запоминается, чтобы «Вернуть» сработало,
+		// даже если лаборант уже открыл другую загрузку
+		async deleteSample(sample) {
+			const uploadId = this.uploadId, index = this.samples.indexOf(sample);
+			const label = sample.mark || 'стр. ' + sample.row;
+			try {
+				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/delete`, { mark: sample.mark });
+				this.setSampleCount(uploadId, sampleCount);
+				this.markDeleted(uploadId, sample, true);
+				const next = this.samples[index] || this.samples[index - 1];
+				nextTick(() => document.getElementById(next ? 'del-' + next.row : 'toggle-deleted')?.focus());
+				this.say(`Проба ${label} удалена`);
+				this.showToast(`Проба ${label} удалена`, () => {
+					this.toast = null;
+					this.restoreSample(sample, uploadId);
+				});
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.showToast('Не удалено: ' + e.message);
+			}
+		},
+		async restoreSample(sample, uploadId = this.uploadId) {
+			const label = sample.mark || 'стр. ' + sample.row;
+			try {
+				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/restore`, { mark: sample.mark });
+				this.setSampleCount(uploadId, sampleCount);
+				if (this.markDeleted(uploadId, sample, false)) nextTick(() => document.getElementById('del-' + sample.row)?.focus());
+				this.say(`Проба ${label} возвращена`);
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.showToast('Не возвращено: ' + e.message);
+			}
+		},
+		// Список проб мог перечитаться, пока шёл запрос: ищем пробу заново по строке и маркировке
+		markDeleted(uploadId, sample, deleted) {
+			if (uploadId !== this.uploadId) return false;
+			const found = this.allSamples.find((s) => s.row === sample.row && s.mark === sample.mark);
+			if (found) found.deleted = deleted;
+			return !!found;
+		},
+
 		chipKind(status) {
 			return { ok: 'ok', high: 'warn', low: 'warn', below: 'quiet', nodata: 'empty' }[status] || 'bad';
 		},
@@ -278,7 +340,12 @@ createApp({
 			return tagsToChars(name).replace(/<[^>]*>/g, '');
 		},
 		formatTime(iso) {
-			return new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+			const date = new Date(iso);
+			const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+			return date.toLocaleString('ru-RU', { day: 'numeric', month: 'long', year, hour: '2-digit', minute: '2-digit' });
+		},
+		samplesText(n) {
+			return `${n} ${SAMPLE_WORDS[PLURAL.select(n)]}`;
 		},
 		say(text) {
 			this.announce = '';
@@ -337,8 +404,9 @@ createApp({
 					await api('PATCH', `/api/uploads/${uploadId}/samples`, { edits });
 					for (const [mark, sentJson] of sent) if (json(this.sampleFields[mark]) === sentJson) this.dirtyMarks.delete(mark);
 				}
-				// пороги и поиск проб меняют список и итоги
+				// пороги и поиск проб меняют список и итоги; поиск проб — ещё и число проб текущей загрузки
 				if (body.common || body.elements) await this.loadSamples();
+				if (body.common) this.applyUploads(await api('GET', '/api/uploads'));
 			})()
 				.then(() => {
 					this.save.retry = 0;
@@ -486,6 +554,7 @@ createApp({
 				});
 				this.applyUploads(await api('GET', '/api/uploads'));
 				await this.selectUpload(data.upload.id);
+				this.setTab('history');
 				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`);
 				if (data.removed) this.showToast(`Автоочистка удалила старых загрузок: ${data.removed}`);
 			} catch (e) {

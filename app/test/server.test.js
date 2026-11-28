@@ -188,13 +188,13 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const res = await s.upload(fixture, 'Ноябрь\u0007.xlsx');
 		assert.equal(res.status, 201);
 		first = res.body.upload;
-		assert.deepEqual([first.name, first.current, first.hasSnapshot, res.body.removed], ['Ноябрь.xlsx', true, false, 0]);
+		assert.deepEqual([first.name, first.current, first.hasSnapshot, first.sampleCount, res.body.removed], ['Ноябрь.xlsx', true, false, 33, 0]);
 		const { body } = await s.json('GET', `/api/uploads/${first.id}/samples`);
 		assert.equal(body.samples.length, 33);
 		assert.equal(body.settingsMode, 'live');
 		assert.equal(body.warning, null);
 		assert.deepEqual(body.samples[0], {
-			row: 7, mark: '1М23.11.2026 Клиент 1', number: '1М23.11.2026', zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true,
+			row: 7, mark: '1М23.11.2026 Клиент 1', number: '1М23.11.2026', zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
 			counts: body.samples[0].counts,
 		});
 	});
@@ -244,6 +244,48 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(names.length, 33);
 		assert.ok(names.includes(`${today}_ДЗ_1М23.11.2026 Клиент 1.pdf`));
 		assert.ok(names.includes(`${today}_ДЗ_1М23.11.2026 Клиент 1 (2).pdf`));
+	});
+
+	test('удаление пробы: только эта строка, без неё в выгрузках, возврат', async () => {
+		const url = (row, action) => `/api/uploads/${second.id}/samples/${row}/${action}`;
+		const mark = '1М23.11.2026 Клиент 1';
+		for (const bad of [{}, { mark: 1 }, { mark: 'x'.repeat(501) }]) {
+			assert.equal((await s.json('POST', url(8, 'delete'), { body: bad })).status, 400, JSON.stringify(bad).slice(0, 40));
+		}
+		assert.equal((await s.json('POST', `/api/uploads/999/samples/8/delete`, { body: { mark } })).status, 404);
+		assert.equal((await s.json('POST', url('abc', 'delete'), { body: { mark } })).status, 404);
+		assert.equal((await s.json('POST', url(8, 'delete'), { body: { mark }, headers: { Origin: 'https://evil.example' } })).status, 403);
+
+		assert.deepEqual((await s.json('POST', url(8, 'delete'), { body: { mark } })).body, { sampleCount: 32 });
+		const { body } = await s.json('GET', `/api/uploads/${second.id}/samples`);
+		assert.deepEqual(body.samples.filter((x) => x.mark === mark).map((x) => [x.row, x.deleted]), [[7, false], [8, true]]);
+		assert.equal(body.upload.sampleCount, 32);
+		assert.equal((await s.json('GET', '/api/uploads')).body.uploads[0].sampleCount, 32);
+
+		const values = await s.json('GET', `/api/uploads/${second.id}/samples/8/values`);
+		assert.deepEqual([values.status, values.body.message], [404, 'Проба удалена. Верните её в списке удалённых']);
+		const pdf = await s.request('GET', `/api/uploads/${second.id}/samples/8/pdf`);
+		assert.deepEqual([pdf.status, await pdf.text()], [404, 'Проба удалена. Верните её в списке удалённых']);
+		const zip = await s.request('GET', `/api/uploads/${second.id}/zip`);
+		const names = Object.keys((await JSZip.loadAsync(Buffer.from(await zip.arrayBuffer()))).files);
+		assert.equal(names.length, 32);
+		assert.ok(!names.includes(`${today}_ДЗ_1М23.11.2026 Клиент 1 (2).pdf`));
+
+		// маркировка не та, что в строке, — проба не скрыта
+		assert.deepEqual((await s.json('POST', url(9, 'delete'), { body: { mark: 'чужая' } })).body, { sampleCount: 32 });
+		assert.deepEqual((await s.json('POST', url(9, 'restore'), { body: { mark: 'чужая' } })).body, { sampleCount: 32 });
+		assert.deepEqual((await s.json('POST', url(8, 'restore'), { body: { mark } })).body, { sampleCount: 33 });
+		assert.equal((await s.json('GET', `/api/uploads/${second.id}/samples/8/values`)).status, 200);
+	});
+
+	test('смена строки-шаблона пересчитывает число проб текущей загрузки', async () => {
+		const { body: settings } = await s.json('GET', '/api/settings');
+		const save = (markRow, commonRev) => s.json('PUT', '/api/settings', { body: { common: { ...settings.common, markRow }, commonRev } });
+		const saved = await save('38', settings.commonRev);
+		assert.equal(saved.status, 200);
+		assert.equal((await s.json('GET', '/api/uploads')).body.uploads[0].sampleCount, 1);
+		await save('4', saved.body.commonRev);
+		assert.equal((await s.json('GET', '/api/uploads')).body.uploads[0].sampleCount, 33);
 	});
 
 	test('правки переходят в следующую загрузку, у предыдущей — снимок настроек', async () => {
