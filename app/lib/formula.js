@@ -181,10 +181,15 @@ const FUNCTIONS = {
 	NOT: ([x]) => !toBool(x),
 };
 
+// Диапазон больше — #REF!: формулы лаборатории берут пару ячеек, а A1:A1048576 повесил бы сервер
+const MAX_RANGE_CELLS = 10000;
+
 // getCell(sheet, col, row) отдаёт значение ячейки; ячейку с формулой он считает сам
 const evaluate = (formula, { sheet, getCell }) => {
 	const cell = (ref) => getCell(ref.sheet || sheet, colLetters(ref.col), ref.row);
 	const range = ({ from, to }) => {
+		const size = (Math.abs(to.row - from.row) + 1) * (Math.abs(to.col - from.col) + 1);
+		if (size > MAX_RANGE_CELLS) throw new FormulaError('#REF!');
 		const rows = [];
 		for (let r = Math.min(from.row, to.row); r <= Math.max(from.row, to.row); r++) {
 			const line = [];
@@ -232,4 +237,4 @@ const evaluate = (formula, { sheet, getCell }) => {
 	return scalar(run(parse(tokenize(formula))));
 };
 
-module.exports = { evaluate, FormulaError };
+module.exports = { evaluate, FormulaError, MAX_RANGE_CELLS };

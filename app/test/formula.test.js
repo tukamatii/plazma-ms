@@ -64,6 +64,16 @@ test('IF и IFERROR ленивые', () => {
 	assert.equal(calc('NOT(0)'), true);
 });
 
+test('диапазон больше лимита — #REF! без перебора ячеек', () => {
+	let reads = 0;
+	const counting = (formula) => evaluate(formula, { sheet: 'Results', getCell: () => (reads++, 1) });
+	assert.throws(() => counting('SUM(A1:A1048576)'), (e) => e instanceof FormulaError && e.code === '#REF!');
+	assert.throws(() => counting('SUM(A1:XFD100)'), (e) => e instanceof FormulaError && e.code === '#REF!');
+	assert.equal(reads, 0);
+	assert.equal(counting('IFERROR(SUM(A1:A1048576), -1)'), -1);
+	assert.equal(counting('SUM(A1:J1000)'), 10000);
+});
+
 test('ошибки Excel', () => {
 	fails('1/0', '#DIV/0!');
 	fails('I4*3', '#VALUE!');

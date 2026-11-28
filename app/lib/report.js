@@ -18,10 +18,11 @@ const num = (v, fallback = 0) => {
 	return Number.isNaN(n) ? fallback : n;
 };
 
-// Дефис между столбцом и строкой: ExcelJS обрывает адрес на нём, и «E4» + «4» не станет E44
+// Дефис между столбцом и строкой: ExcelJS обрывает адрес на нём, и «E4» + «4» не станет E44.
+// findCell, а не getCell: getCell создаёт пустую ячейку, и чтение большого диапазона съест память
 const getCell = (workbook, page, col, row) => {
 	try {
-		return workbook.getWorksheet(page).getCell(col + '-' + row);
+		return workbook.getWorksheet(page).findCell(col + '-' + row) || null;
 	} catch (e) {
 		return null;
 	}
