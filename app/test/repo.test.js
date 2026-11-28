@@ -40,3 +40,18 @@ test('секреты и данные не попадают в git и в обра
 	const dockerignore = fs.readFileSync(path.join(repo, '.dockerignore'), 'utf8').split('\n');
 	for (const entry of ['.env', 'data', 'app/data', 'app/test']) assert.ok(dockerignore.includes(entry), entry);
 });
+
+test('fail2ban считает только неудачные попытки входа', () => {
+	const conf = fs.readFileSync(path.join(repo, 'host', 'fail2ban', 'filter.d', 'traefik-auth.conf'), 'utf8');
+	const failregex = /^failregex = (.+)$/m.exec(conf)[1];
+	const re = new RegExp(failregex.replace('<ADDR>', '(?<host>[0-9a-f.:]+)'));
+	// строка access-лога Traefik v3 в JSON, поля по алфавиту, как пишет Traefik
+	const line = (method, path, status) => JSON.stringify({
+		ClientHost: '203.0.113.7', DownstreamStatus: status, RequestMethod: method, RequestPath: path, StartUTC: '2026-11-28T10:00:00.123456789Z',
+	});
+	for (const p of ['/api/login', '/api/login?x=1']) assert.equal(re.exec(line('POST', p, 401))?.groups.host, '203.0.113.7', p);
+	for (const [method, p, status] of [
+		['POST', '/api/uploads/1/samples/7/delete', 401], ['PUT', '/api/settings', 401], ['POST', '/api/logout', 401],
+		['POST', '/api/login', 204], ['GET', '/api/login', 401], ['POST', '/api/login/', 401], ['POST', '/api/loginx', 401],
+	]) assert.equal(re.test(line(method, p, status)), false, `${method} ${p} ${status}`);
+});

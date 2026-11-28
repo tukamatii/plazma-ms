@@ -23,11 +23,12 @@ const charsToTags = (name) => String(name ?? '')
 const withId = (row) => ({ ...row, name: tagsToChars(row.name), _id: nextId++ });
 const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) });
 const json = (v) => JSON.stringify(v);
-// номер отчёта из поля: целое 1–99999 или null
+// номер отчёта из поля: целое 1–99999 или null; текст ошибки — как у сервера
+const NUMBER_TEXT = 'Номер отчёта — целое число от 1 до 99999';
 const reportNumber = (input) => (/^\s*\d{1,5}\s*$/.test(input) && Number(input) >= 1 ? Number(input) : null);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
 const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include', 'comment', 'compareUpload', 'compareMark'];
-// общие поля, которые правятся у архивной загрузки в режиме «на момент загрузки»
+// общие поля, которые правятся у прошлой загрузки в режиме «как в отчётах этой загрузки»
 const ARCHIVE_FIELDS = ['date', 'dataAnalize', 'pribor'];
 const archiveCommon = (common) => Object.fromEntries(ARCHIVE_FIELDS.map((f) => [f, common[f] ?? '']));
 const TABS = ['history', 'upload', 'elements'];
@@ -421,7 +422,7 @@ createApp({
 			if (this.renumber.busy) return;
 			const first = reportNumber(this.renumber.input);
 			if (!first) {
-				this.renumber.error = 'Целое число от 1 до 99999';
+				this.renumber.error = NUMBER_TEXT;
 				return;
 			}
 			this.renumber.error = '';
@@ -825,7 +826,7 @@ createApp({
 			this.pdf.busy = 'zip';
 			try {
 				if (!(await this.saveNow())) {
-					this.pdf.error = 'Архив не собран: изменения не сохранились (' + this.save.error + ')';
+					this.pdf.error = 'ZIP не собран: изменения не сохранились (' + this.save.error + ')';
 					return;
 				}
 				const abort = new AbortController();
@@ -851,10 +852,10 @@ createApp({
 				});
 				link.click();
 				setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-				this.say('Архив готов');
+				this.say('ZIP готов');
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
-				this.pdf.error = 'Архив не собран: ' + (e.message || 'нет связи с сервером');
+				this.pdf.error = 'ZIP не собран: ' + (e.message || 'нет связи с сервером');
 			} finally {
 				this.pdf.busy = '';
 			}
@@ -983,8 +984,8 @@ createApp({
 			const changed = this.counter.input.trim() !== String(this.counter.next);
 			const first = reportNumber(this.counter.input);
 			if (changed && !first) {
-				this.counter.error = 'Целое число от 1 до 99999';
-				this.upload.error = 'Файл не загружен: первый № отчёта — целое число от 1 до 99999';
+				this.counter.error = NUMBER_TEXT;
+				this.upload.error = 'Файл не загружен: ' + NUMBER_TEXT.toLowerCase();
 				return;
 			}
 			this.counter.error = '';
