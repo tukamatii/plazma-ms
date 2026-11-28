@@ -107,26 +107,6 @@ test('год номера отчёта — из даты отчёта, без н
 	assert.equal(reportYear({}, new Date('2026-12-31T20:30:00Z')), 2026);
 });
 
-test('нитрат, нитрит и аммоний — из столбцов BN, BO, BP строки пробы, пусто — нет данных', async () => {
-	const workbook = await load();
-	const sheet = workbook.getWorksheet('Results');
-	sheet.getCell('BN9').value = 12.5;
-	sheet.getCell('BO9').value = '< 0.01';
-	const values = sampleValues(workbook, { elements, common }, 9);
-	assert.deepEqual([valueOf(values, 'NO<sub>3').display, valueOf(values, 'NO<sub>3').status], ['12.5', 'high']);
-	assert.deepEqual([valueOf(values, 'NO<sub>2').display, valueOf(values, 'NO<sub>2').status], ['< 0.01', 'below']);
-	assert.equal(valueOf(values, 'NH<sub>4').status, 'nodata');
-	assert.equal(valueOf(sampleValues(workbook, { elements, common }, 10), 'NO<sub>3').status, 'nodata');
-	// в итоге пробы пустые необязательные строки не попадают в «нет данных»
-	const { samples } = buildSamples(workbook, { elements, common }, new Map(), new Map());
-	const at = (row) => samples.find((s) => s.row === row).counts;
-	assert.deepEqual([at(9).hidden, at(10).hidden], [1, 3]);
-	// перечень вне нормы для карточки пробы: нитрат выше нормы, пустой аммоний туда не попадает
-	const outside = samples.find((x) => x.row === 9).outside;
-	assert.deepEqual(outside.find((v) => v.name.startsWith('NO<sub>3')), { name: valueOf(values, 'NO<sub>3').name, display: '12.5', unit: valueOf(values, 'NO<sub>3').unit, status: 'high' });
-	assert.ok(!outside.some((v) => v.name.startsWith('NH<sub>4')));
-});
-
 test('правки поверх значений из маркировки и итоги', async () => {
 	const edits = new Map([['1М23.11.2026 Клиент 1', { number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: '120', selected: true }]]);
 	const numbers = new Map([['1М23.11.2026 Клиент 1', '240-26']]);
@@ -182,8 +162,7 @@ test('подписи столбцов и их сдвиг между загруз
 	const labels = columnLabels(workbook, elements);
 	assert.equal(labels['Results!E'], 'Na');
 	assert.equal(labels['Results!BL'], 'фосфат');
-	assert.equal(labels['Results!BN'], '');
-	const after = { ...labels, 'Results!E': 'Mg', 'Results!BN': 'нитрат' };
+	const after = { ...labels, 'Results!E': 'Mg' };
 	assert.deepEqual(labelChanges(labels, after, elements), [{ column: 'Results!E', name: 'Натрий', before: 'Na', after: 'Mg' }]);
 });
 

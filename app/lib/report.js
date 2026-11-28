@@ -85,9 +85,6 @@ const STATUS_TEXT = {
 
 // Раздел — строка-заголовок в списке элементов: без ячейки и значения
 const isSection = (dia) => dia.kind === 'section';
-// Необязательный элемент (нитрат, нитрит, аммоний — их меряют не в каждой пробе): без данных
-// не печатается в PDF и не считается в «нет данных» итога; на странице виден как обычно
-const hiddenWhenEmpty = (dia, calc) => dia.optional === '1' && calc.status === 'nodata';
 
 // status: ok | low | high | below | nodata | invalid; display — текст на плашке; scale — позиции шкалы
 // в единицах старого шаблона (0…283 справа налево). read(page, col, row) — значение ячейки пробы.
@@ -134,4 +131,4 @@ const computeDia = (dia, read) => {
 	};
 };
 
-module.exports = { SCALE, STATUS_TEXT, toNum, num, getCell, plainValue, cellValue, parseCell, isSection, hiddenWhenEmpty, computeDia };
+module.exports = { SCALE, STATUS_TEXT, toNum, num, getCell, plainValue, cellValue, parseCell, isSection, computeDia };

@@ -132,16 +132,8 @@ test('PDF со своей шапкой, заключением, разделам
 	assert.equal(pages(pdf), layoutReport(arrDia, { rep: { ...rep(1), comment: 'x'.repeat(2000) }, read, previous }).length);
 });
 
-test('необязательный элемент без данных не печатается, обычный — «нет данных»', () => {
-	const arrDia = [
-		{ ...elements[0], name: 'Нитрат', optional: '1' },
-		{ ...elements[0], name: 'Натрий' },
-		{ ...elements[0], name: 'Аммоний', optional: '1' },
-	];
-	const values = { Нитрат: null, Натрий: null, Аммоний: 0.05 };
-	const rows = (read) => layoutReport(arrDia, { rep: rep(1), read }).flat().filter((b) => b.kind === 'row').length;
-	let i = 0;
-	const names = arrDia.map((d) => d.name);
-	assert.equal(rows(() => values[names[i++ % 3]]), 2);
-	assert.equal(rows(() => null), 1);
+test('пустое значение — строка «нет данных», флаг из старых порогов её не скрывает', () => {
+	const arrDia = [{ ...elements[0], name: 'Нитрат', optional: '1' }, { ...elements[0], name: 'Натрий' }];
+	const rows = layoutReport(arrDia, { rep: rep(1), read: () => null }).flat().filter((b) => b.kind === 'row');
+	assert.equal(rows.length, 2);
 });

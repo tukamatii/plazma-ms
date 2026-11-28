@@ -3,7 +3,7 @@
 const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
-const { SCALE, computeDia, isSection, hiddenWhenEmpty } = require('./report');
+const { SCALE, computeDia, isSection } = require('./report');
 const { cellKey, pairPrevious } = require('./samples');
 
 const root = path.join(__dirname, '..');
@@ -262,7 +262,6 @@ const reportBlocks = (doc, arrDia, { rep, read, previous }, x0, width) => {
 			});
 			return;
 		}
-		if (hiddenWhenEmpty(dia, results[i])) return;
 		blocks.push({ kind: 'row', h: ROW_H, draw: (y) => drawRow(doc, dia, results[i], x0, y, width) });
 	});
 

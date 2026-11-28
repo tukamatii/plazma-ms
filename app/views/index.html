@@ -399,7 +399,6 @@
 							<th class="num">Мин</th>
 							<th class="num">Макс</th>
 							<th class="num">Океан</th>
-							<th class="ctr" title="Отмечено — если в пробе нет данных, строка печатается в PDF как «нет данных». Снято — такая строка не печатается">Печатать без данных</th>
 							<th class="c-del"><span class="sr">Удалить</span></th>
 						</tr>
 					</thead>
@@ -411,7 +410,7 @@
 									@dragstart="dragStart(index, $event)" @keydown.alt.up.prevent="move(index, -1)" @keydown.alt.down.prevent="move(index, 1)">⋮⋮</span>
 							</td>
 							<template v-if="item.kind === 'section'">
-								<td class="c-name" colspan="10">
+								<td class="c-name" colspan="9">
 									<span class="section-tag">Раздел</span>
 									<input class="cell section-name" :id="'name-' + item._id" v-model="item.name" :aria-label="'Название раздела, строка ' + (index + 1)">
 								</td>
@@ -434,8 +433,6 @@
 								<td><input class="cell mono w-num" :id="'max-' + item._id" v-model="item.max" :aria-label="'Максимум, ' + plain(item.name)" inputmode="decimal"
 									:aria-invalid="rangeBad(item) || !isNum(item.max) || !String(item.max ?? '').trim() ? 'true' : 'false'" :title="String(item.max ?? '').trim() ? '' : 'Нужен максимум'"></td>
 								<td><input class="cell mono w-ocean" :id="'ocean-' + item._id" v-model="item.ocean" :aria-label="'Значение в океане, ' + plain(item.name)"></td>
-								<td class="ctr"><input type="checkbox" class="check-cell" :id="'optional-' + item._id" :checked="item.optional !== '1'"
-									@change="item.optional = $event.target.checked ? '' : '1'" :aria-label="'Печатать без данных, ' + plain(item.name)"></td>
 							</template>
 							<td class="c-del">
 								<button class="btn btn-ghost del" type="button" @click="removeRow(index)" :aria-label="'Удалить ' + plain(item.name)" title="Удалить строку">✕</button>
@@ -445,7 +442,7 @@
 					<tfoot>
 						<tr>
 							<td></td>
-							<td colspan="11">
+							<td colspan="10">
 								<form class="add" @submit.prevent="addRow">
 									<input class="input" id="new-name" ref="newName" v-model="newName" placeholder="Название элемента или раздела" aria-label="Название нового элемента или раздела">
 									<button class="btn" type="submit" :disabled="!newName.trim()">Добавить элемент</button>
@@ -469,7 +466,6 @@
 				<dt>Знач. цифр</dt><dd>до скольких значащих цифр округлять значение; пусто — 3 знака после запятой</dd>
 				<dt>Мин, Макс</dt><dd>рекомендуемый диапазон; пустой «Мин» — только верхний предел</dd>
 				<dt>Океан</dt><dd>содержание в природной морской воде, печатается для сравнения</dd>
-				<dt>Печатать без данных</dt><dd>снято — если в пробе нет данных, строка не печатается в PDF (нитраты, нитриты, аммоний)</dd>
 			</dl>
 		</section>
 	</main>

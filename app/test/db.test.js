@@ -22,7 +22,7 @@ const open = (t, dataDir = tempDir(t)) => {
 test('новая база берёт настройки из defaults', (t) => {
 	const store = open(t);
 	const { elements, common, elementsRev, commonRev } = store.getSettings();
-	assert.equal(elements.length, 63);
+	assert.equal(elements.length, 60);
 	assert.equal(common.markRow, '4');
 	assert.equal(elementsRev, 1);
 	assert.equal(commonRev, 1);
@@ -30,65 +30,37 @@ test('новая база берёт настройки из defaults', (t) => {
 	assert.ok(store.check());
 });
 
-const NUTRIENTS = ['NO<sub>3</sub><sup>-</sup> (нитраты)', 'NO<sub>2</sub><sup>-</sup> (нитриты)', 'NH<sub>4</sub><sup>+</sup> (аммоний)'];
-const namesAfter = (elements, col) => {
-	const at = elements.findIndex((e) => e.col === col);
-	return elements.slice(at + 1, at + 4).map((e) => e.name);
-};
+// строки, которые 2.2.0-rc добавлял сам: название и ячейка
+const ADDED = [
+	{ name: 'NO<sub>3</sub><sup>-</sup> (нитраты)', page: 'Results', col: 'BN', row: '4', min: '1', max: '10', factor: '1', unit: 'мг/л', optional: '1' },
+	{ name: 'NO<sub>2</sub><sup>-</sup> (нитриты)', page: 'Results', col: 'BO', row: '4', min: '0', max: '0.1', factor: '1', unit: 'мг/л', optional: '1' },
+	{ name: 'NH<sub>4</sub><sup>+</sup> (аммоний)', page: 'Results', col: 'BP', row: '4', min: '0', max: '0.1', factor: '1', unit: 'мг/л', optional: '1' },
+];
 
-test('нитрат, нитрит и аммоний в новой базе — после фосфата, повторный старт без дублей', (t) => {
-	const dataDir = tempDir(t);
-	openStore({ dataDir, defaultsDir }).close();
-	const store = open(t, dataDir);
-	const { elements, elementsRev } = store.getSettings();
-	assert.deepEqual(namesAfter(elements, 'BL'), NUTRIENTS);
-	assert.equal(elements.length, 63);
-	assert.equal(elementsRev, 1);
-});
-
-test('строки нитратов, добавленные в 2.2.0-rc без флага, один раз получают «пусто — не в PDF»', (t) => {
+test('нитраты, добавленные автоматически, убираются один раз; свои строки и снимки остаются', (t) => {
 	const dataDir = tempDir(t);
 	let store = openStore({ dataDir, defaultsDir });
 	const s = store.getSettings();
-	store.saveSettings({ elements: s.elements.map((e) => ({ ...e, optional: '' })), elementsRev: s.elementsRev });
-	store.db.prepare("DELETE FROM settings WHERE key = 'nutrients-optional'").run();
-	store.close();
-	store = openStore({ dataDir, defaultsDir });
-	const after = store.getSettings();
-	assert.equal(after.elements.length, 63);
-	assert.deepEqual(after.elements.filter((e) => e.optional === '1').map((e) => e.col), ['BN', 'BO', 'BP']);
-	assert.equal(after.elementsRev, s.elementsRev + 2);
-	// снятый специалистом флаг не возвращается
-	store.saveSettings({ elements: after.elements.map((e) => ({ ...e, optional: '' })), elementsRev: after.elementsRev });
-	store.close();
-	store = open(t, dataDir);
-	assert.equal(store.getSettings().elements.filter((e) => e.optional === '1').length, 0);
-});
-
-test('нитрат, нитрит и аммоний добавляются в сохранённые элементы один раз', (t) => {
-	const dataDir = tempDir(t);
-	let store = openStore({ dataDir, defaultsDir });
-	const s = store.getSettings();
-	// база 2.1.0: строк нет, метки нет; нитрат специалист уже завёл сам на BN4
-	const old = s.elements.filter((e) => !['BN', 'BO', 'BP'].includes(e.col));
-	old.push({ ...old[0], name: 'Нитраты свои', col: 'bn' });
-	store.saveSettings({ elements: old, elementsRev: s.elementsRev });
-	store.db.prepare("DELETE FROM settings WHERE key IN ('nutrients-added', 'nutrients-optional')").run();
+	assert.ok(!s.elements.some((e) => ['BN', 'BO', 'BP'].includes(e.col)));
+	// база 2.2.0-rc: три наших строки и нитрат, который специалист завёл сам
+	const own = { ...ADDED[0], name: 'Нитраты свои', col: 'BQ' };
+	store.saveSettings({ elements: [...s.elements, ...ADDED, own], elementsRev: s.elementsRev });
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	store.addUpload({ name: 'b.xlsx', xlsx: fixture });
+	store.db.prepare("DELETE FROM settings WHERE key = 'nutrients-removed'").run();
 	store.close();
 
 	store = openStore({ dataDir, defaultsDir });
-	let { elements, elementsRev } = store.getSettings();
-	assert.equal(elements.length, 63);
-	assert.deepEqual(namesAfter(elements, 'BL').slice(0, 2), NUTRIENTS.slice(1));
-	assert.equal(elements.filter((e) => e.col.toUpperCase() === 'BN').length, 1);
-	assert.deepEqual(elements.filter((e) => ['BN', 'BO', 'BP'].includes(e.col.toUpperCase())).map((e) => e.optional), ['1', '1', '1']);
-	assert.equal(elementsRev, s.elementsRev + 2);
-
-	// удалённую специалистом строку не возвращаем
-	store.saveSettings({ elements: elements.filter((e) => e.col !== 'BO'), elementsRev });
+	const after = store.getSettings();
+	assert.deepEqual(after.elements.map((e) => e.name), [...s.elements.map((e) => e.name), 'Нитраты свои']);
+	assert.ok(after.elements.every((e) => !('optional' in e)));
+	// снимок прошлой загрузки — как был, с ним уходили её отчёты
+	assert.equal(store.settingsFor(a.id).elements.filter((e) => ADDED.some((x) => x.name === e.name)).length, 3);
+	// метка стоит: строку, добавленную специалистом заново, повторный старт не трогает
+	store.saveSettings({ elements: [...after.elements, ADDED[1]], elementsRev: after.elementsRev });
 	store.close();
 	store = open(t, dataDir);
-	assert.equal(store.getSettings().elements.length, 62);
+	assert.equal(store.getSettings().elements.at(-1).name, ADDED[1].name);
 });
 
 test('настройки: rev растёт, устаревший rev — конфликт без записи', (t) => {
@@ -101,7 +73,7 @@ test('настройки: rev растёт, устаревший rev — кон�
 		(e) => e instanceof ConflictError && e.part === 'elements',
 	);
 	assert.equal(store.getSettings().common.pribor, 'ICP-MS');
-	assert.equal(store.getSettings().elements.length, 63);
+	assert.equal(store.getSettings().elements.length, 60);
 });
 
 test('значащие цифры элемента сохраняются', (t) => {
@@ -444,8 +416,8 @@ test('схема 1 переходит в 5 без потерь, повторны
 		assert.deepEqual(store.listUploads().map((u) => [u.name, u.sampleCount]), [['old.xlsx', null]]);
 		assert.equal(store.getNumbers(1).size, 0);
 		assert.deepEqual([store.getEdits(1).get('M1').obem, store.getEdits(1).get('M1').comment], ['90', null]);
-		// rev 5: нитрат, нитрит и аммоний добавлены один раз при первом открытии
-		assert.deepEqual([store.getSettings().elementsRev, store.getSettings().elements[0].name], [5, 'Натрий']);
+		// повторный старт пороги не трогает: ревизия та же
+		assert.deepEqual([store.getSettings().elementsRev, store.getSettings().elements[0].name], [4, 'Натрий']);
 		store.deleteSample(1, 7, 'M1');
 		store.close();
 	}
@@ -474,7 +446,7 @@ test('миграция 2.0.0: элементы, общие поля, Excel; по
 	});
 	let store = openStore({ dataDir, defaultsDir });
 	const { elements, common } = store.getSettings();
-	assert.deepEqual(elements.map((e) => e.name), [...dia.map((e) => e.name), ...NUTRIENTS]);
+	assert.deepEqual(elements.map((e) => e.name), dia.map((e) => e.name));
 	assert.equal(common.pribor, 'ICP');
 	assert.equal(common.number, undefined);
 	assert.deepEqual(store.listUploads().map((u) => [u.name, u.uploadedAt]), [['Ноябрь.xlsx', '2026-11-01T10:00:00.000Z']]);

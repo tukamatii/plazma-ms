@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SCHEMA_VERSION = 5;
-const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'digits', 'kind', 'optional'];
+const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'digits', 'kind'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
 // у архива правятся только поля шапки отчёта; поиск проб снимка остаётся как был
 const ARCHIVE_COMMON_FIELDS = ['date', 'dataAnalize', 'pribor'];
@@ -14,10 +14,14 @@ const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'comment', 'compar
 const MAX_COMMENT = 2000;
 const MAX_ELEMENTS = 500;
 const MAX_TEXT = 500;
-// Нитрат, нитрит и аммоний (2.1.1): столбцы Excel, которые лаборатория дописывает сама
-const NUTRIENT_COLS = ['BN', 'BO', 'BP'];
-const NUTRIENTS_ADDED = 'nutrients-added';
-const NUTRIENTS_OPTIONAL = 'nutrients-optional';
+// Нитрат, нитрит и аммоний, которые 2.2.0-rc добавлял в пороги сам; владелец решил их убрать.
+// Узнаём ровно свои строки — название и ячейка, — строку, заведённую специалистом, не трогаем
+const ADDED_NUTRIENTS = [
+	['NO<sub>3</sub><sup>-</sup> (нитраты)', 'Results!BN4'],
+	['NO<sub>2</sub><sup>-</sup> (нитриты)', 'Results!BO4'],
+	['NH<sub>4</sub><sup>+</sup> (аммоний)', 'Results!BP4'],
+];
+const NUTRIENTS_REMOVED = 'nutrients-removed';
 
 class ConflictError extends Error {
 	constructor(part) {
@@ -222,35 +226,18 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return revs;
 	});
 
-	// Новые строки из defaults попадают и в уже сохранённые элементы, один раз: метка в settings
-	// не даёт вернуть строку, которую специалист потом удалил. Ячейку, которую уже читает другая
-	// строка, не дублируем. Снимки архивных загрузок не трогаем — с ними уходили их отчёты.
-	// Вторая метка — флаг «без данных не печатать в PDF» у этих строк: базы, где строки уже
-	// добавили без него (2.2.0-rc), получают его тоже один раз
-	const addNutrients = () => transaction(() => {
-		const marked = (key) => !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key);
-		if (marked(NUTRIENTS_OPTIONAL)) return;
+	// Один раз: убрать из сохранённых порогов строки нитратов, добавленные автоматически. Снимки
+	// прошлых загрузок не трогаем — с ними уходили их отчёты
+	const removeNutrients = () => transaction(() => {
+		if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(NUTRIENTS_REMOVED)) return;
 		const { value: saved, rev } = readSetting('elements');
-		const cell = (e) => `${e.page}!${String(e.col).trim().toUpperCase()}${String(e.row).trim()}`;
-		const nutrients = (readJson(path.join(defaultsDir, 'dia.json'), null) || []).filter((e) => NUTRIENT_COLS.includes(e.col));
-		let elements = saved;
-		if (!marked(NUTRIENTS_ADDED)) {
-			const used = new Set(elements.map(cell));
-			const added = nutrients.filter((e) => !used.has(cell(e)));
-			if (added.length && elements.length + added.length <= MAX_ELEMENTS) {
-				const phosphate = elements.findIndex((e) => cell(e) === 'Results!BL3');
-				const at = phosphate === -1 ? elements.length : phosphate + 1;
-				elements = [...elements.slice(0, at), ...added, ...elements.slice(at)];
-			}
-		}
-		const cells = new Set(nutrients.map(cell));
-		elements = elements.map((e) => (cells.has(cell(e)) && !e.optional ? { ...e, optional: '1' } : e));
-		if (JSON.stringify(elements) !== JSON.stringify(saved)) writeSetting('elements', cleanElements(elements), rev);
-		const mark = db.prepare('INSERT OR IGNORE INTO settings (key, value, rev) VALUES (?, ?, 1)');
-		mark.run(NUTRIENTS_ADDED, '1');
-		mark.run(NUTRIENTS_OPTIONAL, '1');
+		const cell = (e) => `${e.page}!${String(e.col ?? '').trim().toUpperCase()}${String(e.row ?? '').trim()}`;
+		const ours = (e) => ADDED_NUTRIENTS.some(([name, at]) => e.name === name && cell(e) === at);
+		const elements = saved.filter((e) => !ours(e));
+		if (elements.length !== saved.length) writeSetting('elements', cleanElements(elements), rev);
+		db.prepare('INSERT OR IGNORE INTO settings (key, value, rev) VALUES (?, ?, 1)').run(NUTRIENTS_REMOVED, '1');
 	});
-	addNutrients();
+	removeNutrients();
 
 	const META_COLUMNS = 'id, name, uploaded_at, size, snapshot IS NOT NULL AS has_snapshot, sample_count';
 	const uploadMeta = (row, currentId) => ({
