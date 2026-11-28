@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Вход · ПЛАЗМА-МС</title>
+	<link rel="icon" href="/assets/logo.png">
+	<link rel="stylesheet" href="/assets/app.css">
+	<style>
+		body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding-block: 32px; }
+		.login { width: 100%; max-width: 380px; display: grid; gap: 24px; }
+		.brand { display: flex; align-items: center; gap: 14px; }
+		.brand img { width: 40px; height: auto; }
+		.brand h1 { font-size: var(--fs-xl); line-height: 1.2; }
+		.brand p { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-s); }
+		.panel { display: grid; gap: 16px; padding: 24px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+		.error { margin: 0; color: var(--danger); font-size: var(--fs-s); }
+		.btn-primary { width: 100%; min-height: 40px; }
+	</style>
+</head>
+<body>
+	<main class="login wrap">
+		<div class="brand">
+			<img src="/assets/logo.png" alt="" width="50" height="67">
+			<div>
+				<h1>ПЛАЗМА-МС</h1>
+				<p>Отчёты по анализу воды морского аквариума</p>
+			</div>
+		</div>
+		<form class="panel" id="login-form" novalidate>
+			<label class="field">
+				<span>Логин</span>
+				<input class="input" id="login-user" name="user" autocomplete="username" required autofocus>
+			</label>
+			<label class="field">
+				<span>Пароль</span>
+				<input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+			</label>
+			<p class="error" id="login-error" role="alert" hidden></p>
+			<button class="btn btn-primary" id="login-submit" type="submit">Войти</button>
+		</form>
+	</main>
+	<script>
+		const form = document.getElementById('login-form');
+		const error = document.getElementById('login-error');
+		const submit = document.getElementById('login-submit');
+		form.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			error.hidden = true;
+			submit.disabled = true;
+			try {
+				const res = await fetch('/api/login', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ user: form.user.value.trim(), password: form.password.value }),
+				});
+				if (res.ok) return location.replace('/');
+				const body = await res.json().catch(() => ({}));
+				error.textContent = body.message || 'Не получилось войти, попробуйте ещё раз';
+				error.hidden = false;
+				form.password.select();
+			} catch (err) {
+				error.textContent = 'Нет связи с сервером. Проверьте интернет и попробуйте снова';
+				error.hidden = false;
+			} finally {
+				submit.disabled = false;
+			}
+		});
+	</script>
+</body>
+</html>

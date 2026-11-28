@@ -1,17 +1,17 @@
-var express = require('express');
-var app = express();
-app.disable('x-powered-by');
+const express = require('express');
 const ExcelJS = require('exceljs');
-const basicAuth = require('express-basic-auth')
-const puppeteer = require('puppeteer-core');
+const JSZip = require('jszip');
 const path = require('path');
-const port = process.env.PORT || 3001;
-var fs = require('fs');
+const fs = require('fs');
+const { createSessions } = require('./lib/session');
+const { cellValue, computeDia } = require('./lib/report');
+const { renderReport } = require('./lib/pdf');
 
-const authUser = process.env.BASIC_AUTH_USER;
-const authPassword = process.env.BASIC_AUTH_PASSWORD;
-if (!authUser || !authPassword) {
-	console.error('BASIC_AUTH_USER и BASIC_AUTH_PASSWORD обязательны');
+const port = process.env.PORT || 3001;
+
+const { APP_USER, APP_PASSWORD, SESSION_SECRET, PUBLIC_ORIGIN } = process.env;
+if (!APP_USER || !APP_PASSWORD || !SESSION_SECRET || SESSION_SECRET.length < 32) {
+	console.error('Нужны APP_USER, APP_PASSWORD и SESSION_SECRET (не короче 32 символов)');
 	process.exit(1);
 }
 
@@ -19,48 +19,62 @@ const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 const diaFile = path.join(dataDir, 'dia.json');
 const repFile = path.join(dataDir, 'rep.json');
 const uploadFile = path.join(dataDir, 'upload.xlsx');
+const uploadMetaFile = path.join(dataDir, 'upload.json');
 
 fs.mkdirSync(dataDir, { recursive: true });
 for (const file of [diaFile, repFile]) {
 	if (!fs.existsSync(file)) fs.copyFileSync(path.join(__dirname, 'defaults', path.basename(file)), file);
 }
 
-// phantomjs (html-pdf) рисовал 1px = 1pt, Chromium — 96px на дюйм: scale сохраняет прежнюю геометрию шаблона
-var options = {
-	format: 'Letter',
-	printBackground: true,
-	scale: 96 / 72,
-	margin: { top: 0, right: 0, bottom: 0, left: 0 },
-};
+const sessions = createSessions({
+	user: APP_USER,
+	password: APP_PASSWORD,
+	secret: SESSION_SECRET,
+	secure: process.env.COOKIE_SECURE !== 'false',
+	revokeFile: path.join(dataDir, 'session.json'),
+});
 
-// Данные пользователя попадают в HTML: экранируем, а сеть Chromium глушим прокси в никуда —
-// prefetch/preconnect проходят мимо request interception
-const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-// В названиях элементов формулы вида SO<sub>4</sub><sup>2-</sup>: возвращаем только эти теги без атрибутов
-const escFormula = (v) => esc(v).replace(/&lt;(\/?)(sub|sup)&gt;/g, '<$1$2>');
-
-const renderPdf = async (html) => {
-	const browser = await puppeteer.launch({
-		executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
-		args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
-			'--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
-			'--host-resolver-rules=MAP * ~NOTFOUND'],
-		timeout: 20000,
-	});
+// Нет файла — значение по умолчанию; битый файл — ошибка, а не пустой список, который потом сохранится
+const readJson = (file, fallback) => {
 	try {
-		const page = await browser.newPage();
-		await page.setJavaScriptEnabled(false);
-		await page.setRequestInterception(true);
-		page.on('request', (r) => (r.url().startsWith('data:image/png;base64,') ? r.continue() : r.abort()));
-		await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
-		return Buffer.from(await page.pdf({ ...options, timeout: 20000 }));
-	} finally {
-		await browser.close();
+		return JSON.parse(fs.readFileSync(file, 'utf8'));
+	} catch (e) {
+		if (e.code === 'ENOENT') return fallback;
+		throw e;
 	}
 };
 
-// Каждый PDF поднимает свой Chromium (~250 МБ): рендерим по одному, очередь не длиннее 3
+const writeAtomic = (file, data) => {
+	fs.writeFileSync(file + '.tmp', data);
+	fs.renameSync(file + '.tmp', file);
+};
+
+// Книга Excel разбирается один раз и живёт в памяти, пока файл не заменят;
+// параллельные запросы ждут одну и ту же загрузку
+let workbookCache = { mtimeMs: 0, workbook: null };
+let loading = null;
+const loadWorkbook = async () => {
+	let stat;
+	try {
+		stat = fs.statSync(uploadFile);
+	} catch (e) {
+		return null;
+	}
+	if (workbookCache.mtimeMs === stat.mtimeMs) return workbookCache.workbook;
+	if (loading && loading.mtimeMs === stat.mtimeMs) return loading.promise;
+	const promise = (async () => {
+		const workbook = new ExcelJS.Workbook();
+		await workbook.xlsx.readFile(uploadFile);
+		workbookCache = { mtimeMs: stat.mtimeMs, workbook };
+		return workbook;
+	})().finally(() => {
+		if (loading && loading.promise === promise) loading = null;
+	});
+	loading = { mtimeMs: stat.mtimeMs, promise };
+	return promise;
+};
+
+// PDF собираются по одному; больше трёх в очереди — «занято», чтобы не упереться в лимит памяти
 let pdfChain = Promise.resolve(), pdfWaiting = 0;
 const serialPdf = (fn) => {
 	if (pdfWaiting >= 3) return Promise.reject(Object.assign(new Error('busy'), { busy: true }));
@@ -70,281 +84,184 @@ const serialPdf = (fn) => {
 	return job;
 };
 
-const writeAtomic = (file, data, options) => {
-	fs.writeFileSync(file + '.tmp', data, options);
-	fs.renameSync(file + '.tmp', file);
+// xlsx — это zip: размеры после распаковки видны в оглавлении архива до самой распаковки
+const MAX_XLSX_BYTES = 5 * 1024 * 1024;
+const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
+const MAX_ENTRY_BYTES = 30 * 1024 * 1024;
+const checkZipSizes = async (buffer) => {
+	const zip = await JSZip.loadAsync(buffer);
+	let total = 0;
+	for (const entry of Object.values(zip.files)) {
+		const size = (entry._data && entry._data.uncompressedSize) || 0;
+		if (size > MAX_ENTRY_BYTES) return false;
+		total += size;
+	}
+	return total <= MAX_UNZIPPED_BYTES;
 };
 
-var rep = null;
-try {
-	rep = JSON.parse(fs.readFileSync(repFile, 'utf8'));
-} catch (e) {
-	console.log('rep.json не прочитан', e.message);
-}
+const excelInfo = () => (fs.existsSync(uploadFile) ? readJson(uploadMetaFile, { name: 'upload.xlsx', uploadedAt: null }) : null);
 
-app.get('/healthz', (req, res) => res.send('ok'));
-app.use(express.static('public'));
-app.use(basicAuth({users: { [authUser]: authPassword }, challenge: true}))
+const preview = async () => {
+	const workbook = await loadWorkbook();
+	if (!workbook) return null;
+	const rep = readJson(repFile, {});
+	const mark = cellValue(workbook, rep.markPage, rep.markCol, rep.markRow);
+	return {
+		mark: mark == null ? null : String(mark),
+		rows: readJson(diaFile, []).map((dia) => {
+			const { status, statusText, display } = computeDia(dia, workbook);
+			return { status, statusText, display };
+		}),
+	};
+};
 
-var img = {
-	scaleLeft: null,
-	scaleRight: null,
-	scaleCenter: null,
-	greenCircle: null,
-	yellowCircle: null,
-	yellowButon: null,
-	greenButton: null,
-}
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const fail = (res, status, message) => res.status(status).json({ message });
 
-var makeDia = (dia, workbook, tplDia) =>
-{
-	tplDia = fs.readFileSync('./dia.html', 'utf8');
-	if(!img.scaleLeft)		img.scaleLeft = fs.readFileSync('./img/scale_left.png', {encoding: 'base64'});
-	if(!img.scaleRight)		img.scaleRight = fs.readFileSync('./img/scale_right.png', {encoding: 'base64'});
-	if(!img.scaleCenter)	img.scaleCenter = fs.readFileSync('./img/scale_center.png', {encoding: 'base64'});
-	if(!img.greenCircle)	img.greenCircle = fs.readFileSync('./img/green_circle.png', {encoding: 'base64'});
-	if(!img.emptyCircle)	img.emptyCircle = fs.readFileSync('./img/empty_circle.png', {encoding: 'base64'});
-	if(!img.yellowCircle)	img.yellowCircle = fs.readFileSync('./img/yellow_circle.png', {encoding: 'base64'});
-	if(!img.yellowButon)	img.yellowButon = fs.readFileSync('./img/yellow_buton.png', {encoding: 'base64'});
-	if(!img.greenButton)	img.greenButton = fs.readFileSync('./img/green_button.png', {encoding: 'base64'});
+const REP_FIELDS = ['number', 'date', 'zakaz4ik', 'obem', 'dateOtb', 'dataAnalize', 'mark', 'markPage', 'markCol', 'markRow', 'pribor'];
+const DIA_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin'];
+const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, obj[f] == null ? '' : String(obj[f]).slice(0, 500)]));
 
-	let val = 0;
-	
-	
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', false);
+// /API/login и /api/login/ не должны считаться входом: fail2ban ищет точный путь
+app.set('case sensitive routing', true);
+app.set('strict routing', true);
+
+// ok, только если данные читаются и в папку можно писать — иначе сохранение сломано, хотя процесс жив
+app.get('/healthz', (req, res) => {
 	try {
-		let ws = workbook.getWorksheet(dia.page)
-		val = ws.getCell(dia.col + "-" + dia.row).value;
-		if(typeof val === "object" && val.result) val = val.result;
+		fs.accessSync(dataDir, fs.constants.R_OK | fs.constants.W_OK);
+		JSON.parse(fs.readFileSync(diaFile, 'utf8'));
+		JSON.parse(fs.readFileSync(repFile, 'utf8'));
+		res.type('text/plain').send('ok');
+	} catch (e) {
+		console.error('healthz', e.message);
+		res.status(503).type('text/plain').send('data unavailable');
 	}
-	catch(e)
-	{
-	}
+});
+// без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
+app.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 
-	let valOrigin = val + "";
-	//val = (val + "").replace(/,/g, ".").replace(/[^0-9\.]/g, "");
-	val = (val + "").replace(/[^0-9\.]/g, "");
-	val = (val * 1) * (dia.factor * 1);
-	val = Math.round(val *1000) / 1000;
-	
-	let result = "";
-	if(dia.min <= val && dia.max >= val) result = "Ok";
-	if(dia.min > val) result = "Пониженное содержание";
-	if(dia.max < val) result = "Превышение";
-	
-	if(valOrigin.indexOf("<") >= 0)	result = "Менее предела определения методики";
-	
-	//val = 100000
+const page = (name) => path.join(__dirname, 'views', name);
+app.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect('/') : res.sendFile(page('login.html'))));
+app.get('/', (req, res) => (sessions.fromRequest(req) ? res.sendFile(page('index.html')) : res.redirect('/login')));
 
-	let res = tplDia
-		.replace("{{scaleLeft}}", 	img.scaleLeft)
-		.replace("{{scaleRight}}", 	img.scaleRight)
-		.replace("{{scaleCenter}}", img.scaleCenter)
-		.replace("{{circle}}", 			(valOrigin.indexOf("<") >= 0 ? img.emptyCircle : (result === "Ok" ? img.greenCircle : img.yellowCircle)) )
-		.replace("{{button}}", 			valOrigin.indexOf("<") >= 0 ? img.greenButton : (result === "Ok" ? img.greenButton : img.yellowButon))
-		.replace("{{name}}", () => escFormula(dia.name))
-		.replace("{{min}}", () => esc(dia.min))
-		.replace("{{min}}", () => esc(dia.min))
-		.replace("{{max}}", () => esc(dia.max))
-		.replace("{{max}}", () => esc(dia.max))
-		.replace("{{normal}}", () => esc(dia.ocean))
-		.replace("{{result}}", () => esc(result))
-		.replace("{{unit}}", () => esc(dia.unit))
-		.replace("{{marginBottom}}", () => num(dia.margin))
-	
-	let pos = 183;
-
-	let leftScalePos;
-	let rightScalePos;
-	let centerScaleWIdth;
-	let centerScalePos;
-	let centerPos;
-	// 0 - 283
-	
-	if(dia.min <= val && dia.max >= val) 
-	{
-		leftScalePos = 283;
-		rightScalePos = 0;
-		centerScaleWIdth = 283;
-		centerPos = 283 - 283 * (val - dia.min) / (dia.max * 1 - dia.min * 1)
-		centerScalePos = 0;
-	}
-	else if(dia.min * 1 > val) 
-	{
-		rightScalePos = 0;
-		centerScalePos = 0;
-		centerPos = 283;
-
-		centerScalePos = 0
-
-		let minTemp = val * 1;
-		let valTemp = dia.min * 1;
-		leftScalePos = 283 - 283 * (valTemp - minTemp) / (dia.max * 1 - minTemp * 1);
-		centerScaleWIdth = leftScalePos;
-
-
-	}
-	else if(dia.max * 1 < val) 
-	{
-		leftScalePos = 283;
-		centerPos = 0;
-
-		let maxTemp = val * 1;
-		let valTemp = dia.max * 1;
-
-		rightScalePos = 283 - 283 * (valTemp - dia.min) / (maxTemp * 1 - dia.min * 1)
-		centerScaleWIdth = (283 - rightScalePos);
-		centerScalePos = 283 - (283 - rightScalePos);
-	}
-	else {
-		leftScalePos = 283;
-		rightScalePos = 0;
-		centerScaleWIdth = 283;
-		centerPos = 283 - 0;
-	}
-	
-	res = res	
-		.replace("{{leftScalePos}}", 	leftScalePos + "")
-		.replace("{{leftScalePos}}", 	leftScalePos + "")
-		.replace("{{rightScalePos}}", 	rightScalePos + "")
-		.replace("{{rightScalePos}}", 	rightScalePos + "")
-		.replace("{{scaleCenterWidth}}", 	centerScaleWIdth)
-		.replace("{{scaleCenterPos}}", 	centerScalePos)
-		.replace("{{circlePos}}", 	centerPos)
-		.replace("{{circlePos}}", 	centerPos)
-		.replace("{{circlePos}}", 	centerPos)
-
-	if(valOrigin.indexOf("<") >= 0) val = "";
-	
-	res = res	
-		.replace("{{val}}", val + "")
-		.replace("{{val}}", val + "")
-		.replace("{{val}}", val + "")
-		.replace("{{val}}", val + "")
-		.replace("{{valOrigin}}", () =>
-			esc(valOrigin.indexOf("<") >= 0 ? valOrigin : (val + ""))
-			)
-
-	return res;
-}
-
-app.get('/api/pdf', async function(req, res) {
-  console.log('GET PDF');
-
+// Изменяющие запросы — только со своей страницы: cookie SameSite=Strict, JSON/xlsx вместо форм
+// (браузер не пошлёт их с чужого сайта без preflight) и точная проверка Origin
+const sameOrigin = (req, origin) => {
+	if (PUBLIC_ORIGIN) return origin === PUBLIC_ORIGIN;
 	try {
-		const pdf = await serialPdf(async () => {
-		var tpl = fs.readFileSync('./tpl.html', 'utf8');
-		var diaJson = fs.readFileSync(diaFile, 'utf8');
-		let arrDia = JSON.parse(diaJson);
-		
-		if(rep)
-		{
-			tpl = tpl
-				.replace("{{repNumber}}", () => esc(rep.number))
-				.replace("{{dateOtb}}", () => esc(rep.dateOtb))
-				.replace("{{date}}", () => esc(rep.date))
-				.replace("{{dataAnalize}}", () => esc(rep.dataAnalize))
-				.replace("{{zakaz4ik}}", () => esc(rep.zakaz4ik))
-				//.replace("{{mark}}", rep.mark)
-				.replace("{{obem}}", () => esc(rep.obem))
-				.replace("{{pribor}}", () => esc(rep.pribor))
-		}
+		return new URL(origin).host === req.get('host');
+	} catch (e) {
+		return false;
+	}
+};
+app.use('/api', (req, res, next) => {
+	if (req.method === 'GET') return next();
+	const origin = req.get('origin');
+	if (origin && !sameOrigin(req, origin)) return fail(res, 403, 'Запрос с чужого сайта');
+	next();
+});
 
+app.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
+	const { user, password } = isObject(req.body) ? req.body : {};
+	if (typeof user !== 'string' || typeof password !== 'string' || !sessions.checkCredentials(user, password)) {
+		await new Promise((r) => setTimeout(r, 400));
+		return fail(res, 401, 'Неверный логин или пароль');
+	}
+	sessions.setCookie(res);
+	res.status(204).end();
+});
 
-		const workbook = new ExcelJS.Workbook();
-		await workbook.xlsx.readFile(uploadFile);
+// Выход завершает все сессии: пользователь один, «выйти везде» — ожидаемое поведение
+app.post('/api/logout', (req, res, next) => {
+	try {
+		if (sessions.fromRequest(req)) sessions.revokeAll();
+		sessions.clearCookie(res);
+		res.status(204).end();
+	} catch (e) {
+		next(e);
+	}
+});
 
+app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
+
+app.get('/api/state', async (req, res, next) => {
+	try {
+		res.json({ rep: readJson(repFile, {}), arrDiagram: readJson(diaFile, []), excel: excelInfo(), preview: await preview() });
+	} catch (e) {
+		next(e);
+	}
+});
+
+app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res, next) => {
+	const { rep, arrDiagram } = isObject(req.body) ? req.body : {};
+	if (!isObject(rep) || !Array.isArray(arrDiagram) || arrDiagram.length > 500 || !arrDiagram.every(isObject)) {
+		return fail(res, 400, 'Неверный формат настроек');
+	}
+	try {
+		writeAtomic(repFile, JSON.stringify(pick(rep, REP_FIELDS), null, 2));
+		writeAtomic(diaFile, JSON.stringify(arrDiagram.map((d) => pick(d, DIA_FIELDS)), null, 2));
+		res.json({ preview: await preview() });
+	} catch (e) {
+		next(e);
+	}
+});
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+app.put('/api/excel', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res, next) => {
+	const body = req.body;
+	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return fail(res, 400, 'Нужен файл Excel в формате .xlsx');
+	let workbook;
+	try {
+		if (!(await checkZipSizes(body))) return fail(res, 400, 'Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
+		workbook = new ExcelJS.Workbook();
+		await workbook.xlsx.load(body);
+	} catch (e) {
+		return fail(res, 400, 'Не получилось прочитать файл. Сохраните его в Excel как .xlsx и загрузите снова');
+	}
+	try {
+		let name = 'upload.xlsx';
 		try {
-			let ws = workbook.getWorksheet(rep.markPage)
-			let val = ws.getCell(rep.markCol + "-" + rep.markRow).value;
-			tpl = tpl.replace("{{mark}}", () => esc(val && typeof val === "object" ? val.result : val))
-			//console.log("MARK ", typeof val, val)
-		}
-		catch(e)
-		{
-			console.log("MARK err", e)
-		}
-
-
-		let arrDiaHtml = [];
-		for(let i = 0; i < arrDia.length; i++) arrDiaHtml.push(makeDia(arrDia[i], workbook, tpl))
-		tpl = tpl.replace("{{dia}}", () => arrDiaHtml.join(""))
-
-		return renderPdf(tpl);
-		});
-		res.type('application/pdf').send(pdf);
-	} catch(e)
-	{
-		console.log("PDF err", e.busy ? 'busy' : e)
-		res.status(e.busy ? 503 : 500).end();
+			name = decodeURIComponent(req.get('x-file-name') || name).replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || name;
+		} catch (e) {}
+		writeAtomic(uploadFile, body);
+		writeAtomic(uploadMetaFile, JSON.stringify({ name, uploadedAt: new Date().toISOString() }));
+		// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
+		workbookCache = { mtimeMs: fs.statSync(uploadFile).mtimeMs, workbook };
+		res.json({ excel: excelInfo(), preview: await preview() });
+	} catch (e) {
+		next(e);
 	}
 });
 
-app.get('/api/dia', function(req, res)
-{
-	var dia = fs.readFileSync(diaFile, 'utf8');
-	res.send(dia);	
-	res.end();	
+app.get('/api/pdf', async (req, res, next) => {
+	try {
+		const workbook = await loadWorkbook();
+		if (!workbook) return res.status(409).type('text/plain; charset=utf-8').send('Сначала загрузите Excel-файл.');
+		const rep = readJson(repFile, {});
+		const mark = cellValue(workbook, rep.markPage, rep.markCol, rep.markRow);
+		const pdf = await serialPdf(() => renderReport({ arrDia: readJson(diaFile, []), rep: { ...rep, mark: mark ?? '' }, workbook }));
+		const name = `Отчет ${rep.number || ''}`.trim().replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
+		res.type('application/pdf')
+			.set('Cache-Control', 'no-store')
+			.set('Content-Disposition', `inline; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`)
+			.send(pdf);
+	} catch (e) {
+		if (e.busy) return res.status(503).type('text/plain; charset=utf-8').send('Сейчас собираются другие отчёты. Обновите страницу через минуту.');
+		next(e);
+	}
 });
 
-app.get('/api/rep', function(req, res)
-{
-	var dia = fs.readFileSync(repFile, 'utf8');
-	res.send(dia);	
-	res.end();	
+app.use('/api', (req, res) => fail(res, 404, 'Нет такого адреса'));
+
+app.use((err, req, res, next) => {
+	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/excel' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
+	if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
+	console.error(err);
+	fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');
 });
 
-app.post('/api/upload', function(req, res)
-{
-	console.log("UPLOAD")
-
-  let body = Buffer.alloc(0)
-
-  req.on('data', function (data) { 
-    body = Buffer.concat([body, data])
-  })
-  req.on('end', function (_data)
-  {
-  	try {
-	  	let obj = JSON.parse(body);
-  	
-	  	writeAtomic(diaFile, JSON.stringify(obj.arrDiagram, null, 2), {encoding: 'utf8'});
-	  	if(obj.rep) writeAtomic(repFile, JSON.stringify(obj.rep, null, 2), {encoding: 'utf8'});
-	  	if(obj.file) {
-	  		// indexOf вместо /.*base64,/: регэксп квадратичный на строке без "base64,"
-	  		const i = obj.file.indexOf('base64,');
-	  		writeAtomic(uploadFile, i >= 0 ? obj.file.slice(i + 7) : obj.file, {encoding: 'base64'});
-	  	}
-	  	if(obj.rep) rep = obj.rep;
-
-	  	res.end(JSON.stringify({ status: 'ok' }))
-  	} catch (e) {
-  		console.log("UPLOAD err", e)
-  		res.status(e instanceof SyntaxError ? 400 : 500).end(JSON.stringify({ status: 'error' }))
-  	}
-  })
-});
-
-app.post('/api/saveDia', function(req, res)
-{
-  let body = Buffer.alloc(0)
-  req.on('data', function (data) { 
-    body = Buffer.concat([body, data])
-  })
-  req.on('end', function (_data)
-  {
-  	try {
-	  	let obj = JSON.parse(body);
-  	
-	  	writeAtomic(diaFile, JSON.stringify(obj.arrDiagram, null, 2), {encoding: 'utf8'});
-	  	if(obj.rep) writeAtomic(repFile, JSON.stringify(obj.rep, null, 2), {encoding: 'utf8'});
-	  	if(obj.rep) rep = obj.rep;
-	  	res.end(JSON.stringify({ status: 'ok' }))
-  	} catch (e) {
-  		console.log("SAVE err", e)
-  		res.status(e instanceof SyntaxError ? 400 : 500).end(JSON.stringify({ status: 'error' }))
-  	}
-	});
-});
-
-console.log('Working');
-app.listen(port)
+app.listen(port, () => console.log('Working on', port));

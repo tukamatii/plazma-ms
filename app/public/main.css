@@ -1,0 +1,165 @@
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bar); }
+
+.topbar {
+	position: sticky;
+	top: env(safe-area-inset-top, 0px);
+	z-index: 5;
+	background: var(--bar);
+	color: var(--bar-ink);
+}
+.topbar-in { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand img { width: 28px; height: auto; }
+.brand div { display: grid; line-height: 1.2; min-width: 0; }
+.brand strong { white-space: nowrap; font-size: var(--fs-l); font-weight: 600; letter-spacing: .04em; color: var(--amber); }
+.brand span { color: var(--bar-ink-2); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-right { display: flex; align-items: center; gap: 8px; }
+.save-state { color: var(--bar-ink-2); font-size: var(--fs-s); white-space: nowrap; }
+.save-state.is-saving { color: var(--bar-ink); }
+.save-state.is-error { color: #ff8a80; }
+.topbar .btn-ghost { color: var(--bar-ink-2); }
+.topbar .btn-ghost:hover { color: var(--bar-ink); border-color: color-mix(in srgb, var(--bar-ink) 30%, transparent); }
+.topbar :focus-visible { outline-color: var(--amber); }
+
+.page { display: grid; gap: 28px; padding-block: 28px 64px; }
+
+/* Шаги 1–3 */
+.step { display: grid; gap: 14px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.step-head { display: flex; align-items: center; gap: 10px; }
+.step-head h2 { font-size: var(--fs-l); }
+.step-no {
+	display: inline-grid; place-items: center;
+	width: 24px; height: 24px; border-radius: 50%;
+	background: var(--amber); color: var(--amber-ink);
+	font-weight: 600; font-size: var(--fs-s);
+}
+
+.report-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; }
+.span-2 { grid-column: span 2; }
+
+.mark {
+	display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) minmax(0, 2fr);
+	gap: 12px 16px; align-items: end;
+	margin: 0; padding: 12px 16px 14px; border: 1px dashed var(--rule); border-radius: 8px;
+}
+.mark legend { padding: 0 6px; color: var(--ink-2); font-size: var(--fs-s); }
+.mark-value { display: grid; gap: 4px; padding-bottom: 7px; }
+.mark-value span { color: var(--ink-2); font-size: var(--fs-s); }
+.mark-value strong { font-size: var(--fs-l); font-weight: 500; }
+.mark-value em { color: var(--ink-3); font-style: normal; }
+.field-hint { color: var(--danger); font-size: var(--fs-xs); }
+.chip.is-bad { background: transparent; color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.save-state a { color: var(--amber); }
+
+.drop {
+	position: relative; display: block; cursor: pointer;
+	padding: 20px; border: 1.5px dashed var(--rule); border-radius: 8px; background: var(--surface);
+	transition: border-color .16s ease-out, background-color .16s ease-out;
+}
+.drop:hover, .drop.is-over { border-color: var(--amber); background: var(--amber-soft); }
+.drop:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.drop.is-busy { cursor: progress; }
+.drop input { position: absolute; inset: 0; opacity: 0; cursor: inherit; }
+.drop-main { display: grid; gap: 4px; }
+.file-name { font-weight: 500; font-size: var(--fs-l); overflow-wrap: anywhere; }
+.drop-sub { color: var(--ink-3); font-size: var(--fs-s); }
+.error { margin: 0; color: var(--danger); font-size: var(--fs-s); }
+
+.pdf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.hint { color: var(--ink-3); font-size: var(--fs-s); margin: 0; }
+
+/* Статусы — те же цвета, что на шкале в PDF */
+.chip {
+	display: inline-flex; align-items: baseline; gap: 4px;
+	padding: 2px 9px; border-radius: 999px;
+	font-size: var(--fs-s); font-weight: 500; white-space: nowrap;
+}
+.chip.is-ok { background: var(--ok-soft); color: var(--ok); }
+.chip.is-warn { background: var(--warn-soft); color: var(--warn); }
+.chip.is-quiet { background: var(--quiet-soft); color: var(--quiet); }
+.chip.is-empty { background: transparent; color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--rule); }
+
+/* Реестр элементов */
+.register { display: grid; gap: 12px; }
+.register-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.register-head h2 { font-size: var(--fs-l); }
+.count { color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* таблица прокручивается в своём окне, чтобы шапка оставалась на месте */
+.table-scroll { overflow: auto; max-height: calc(100dvh - 140px); border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+
+.elements { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
+.elements th {
+	position: sticky; top: 0; z-index: 1;
+	padding: 8px 6px; background: var(--sunken); color: var(--ink-2);
+	font-weight: 500; font-size: var(--fs-xs); text-align: left; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap;
+}
+.elements th.num { text-align: right; }
+.elements th.ctr { text-align: center; }
+.elements td { padding: 3px 6px; border-top: 1px solid var(--rule); vertical-align: middle; }
+.elements tbody tr { transition: background-color .16s ease-out; }
+.elements tbody tr:hover { background: color-mix(in srgb, var(--amber-soft) 55%, transparent); }
+.elements tr.is-drag { opacity: .45; }
+.elements tr.is-drop td { box-shadow: inset 0 2px 0 var(--amber); }
+
+/* поле в таблице: тонкая нижняя линия показывает, что значение можно править */
+.cell {
+	width: 100%; min-height: 30px; padding: 4px 6px;
+	border: 1px solid transparent; border-bottom-color: var(--rule); border-radius: 4px; background: transparent;
+}
+.cell:hover { border-color: var(--field-border); }
+.cell:focus { border-color: var(--ink); background: var(--surface); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 45%, transparent); }
+.c-name { min-width: 190px; }
+.w-page { width: 92px; }
+.w-col { width: 42px; text-align: center; }
+.w-row { width: 48px; text-align: center; }
+.w-num { width: 74px; text-align: right; }
+.w-unit { width: 104px; }
+.w-ocean { width: 84px; text-align: right; }
+.w-gap { width: 56px; text-align: right; }
+.c-addr { white-space: nowrap; }
+.c-value { min-width: 150px; }
+.c-handle { width: 32px; padding-inline: 4px 0 !important; }
+.c-del { width: 1%; text-align: right; }
+.handle {
+	display: inline-grid; place-items: center; user-select: none;
+	width: 26px; height: 30px; padding: 0; border: 0; border-radius: 4px;
+	background: transparent; color: var(--ink-3); cursor: grab; letter-spacing: -2px;
+}
+.handle:hover { background: var(--sunken); color: var(--ink); }
+.handle:active { cursor: grabbing; }
+.del { width: 30px; min-height: 30px; padding: 0; font-size: var(--fs-l); line-height: 1; color: var(--ink-3); }
+.del:hover { color: var(--danger); }
+/* кнопка удаления видна у строки под мышью или в фокусе; на сенсорных экранах — всегда */
+@media (hover: hover) {
+	.elements tbody tr .del { opacity: 0; transition: opacity .16s ease-out; }
+	.elements tbody tr:hover .del, .elements tbody tr:focus-within .del { opacity: 1; }
+}
+.elements tfoot td { padding: 10px 6px; background: var(--sunken); }
+.add { display: flex; gap: 8px; max-width: 520px; }
+
+.sr, .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.toast:empty { display: none; }
+.toast {
+	position: fixed; left: 50%; transform: translateX(-50%);
+	bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 20;
+	display: flex; align-items: center; gap: 12px;
+	max-width: calc(100% - 32px); padding: 8px 8px 8px 16px;
+	background: var(--ink); color: var(--bg); border-radius: 8px; box-shadow: var(--shadow-float);
+}
+.toast .btn { color: var(--bg); }
+.toast .btn:hover { border-color: color-mix(in srgb, var(--bg) 40%, transparent); color: var(--bg); }
+
+@media (max-width: 900px) {
+	.report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.mark { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.mark-value { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+	.report-grid { grid-template-columns: minmax(0, 1fr); }
+	.span-2 { grid-column: auto; }
+	.brand span { display: none; }
+	.save-state { font-size: var(--fs-xs); white-space: normal; text-align: right; }
+	.add { flex-direction: column; }
+}

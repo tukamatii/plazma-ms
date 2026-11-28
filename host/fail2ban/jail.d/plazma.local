@@ -9,6 +9,11 @@ ignoreip = 127.0.0.1/8 ::1 10.255.254.0/28
 [sshd]
 enabled = true
 backend = systemd
+# боты стучатся раз в несколько минут: окно час, бан сутки и растёт для повторных
+maxretry = 3
+findtime = 1h
+bantime = 1d
+bantime.increment = true
 
 [traefik-auth]
 enabled = true

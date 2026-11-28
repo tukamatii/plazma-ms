@@ -1,0 +1,5 @@
+// /etc/apt/apt.conf.d/51plazma-unattended-upgrades
+// Docker CE from download.docker.com is updated like Ubuntu security updates
+Unattended-Upgrade::Allowed-Origins {
+	"Docker:${distro_codename}";
+};

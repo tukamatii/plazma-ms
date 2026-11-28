@@ -30,6 +30,9 @@ services:
       - "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web"
     environment:
       DOMAIN: "${DOMAIN}"
+    # buffering пишет тело запроса во временный файл, если оно не влезло в память
+    tmpfs:
+      - "/tmp:size=8m"
     ports:
       - "80:80"
       - "443:443"
@@ -41,17 +44,21 @@ services:
       - "plazma-network"
     depends_on:
       - "plazma"
+    # без root: порты 80/443 открываются через sysctl пространства имён контейнера, capabilities не нужны;
+    # traefik/acme и traefik/logs на хосте принадлежат 65534
+    user: "65534:65534"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     read_only: true
     cap_drop:
       - "ALL"
-    cap_add:
-      - "NET_BIND_SERVICE"
     security_opt:
       - "no-new-privileges:true"
     deploy:
       resources:
         limits:
-          memory: "128M"
+          memory: "192M"
+          pids: 128
     logging:
       driver: "json-file"
       options:
@@ -66,22 +73,23 @@ services:
 
   plazma:
     build: "."
-    image: "plazma:1.1.0"
+    image: "plazma:2.0.0-rc.3"
     container_name: "plazma"
     hostname: "plazma"
     restart: "always"
     environment:
-      BASIC_AUTH_USER: "${BASIC_AUTH_USER}"
-      BASIC_AUTH_PASSWORD: "${BASIC_AUTH_PASSWORD}"
-      NODE_OPTIONS: "--max-old-space-size=128"
+      APP_USER: "${APP_USER}"
+      APP_PASSWORD: "${APP_PASSWORD}"
+      SESSION_SECRET: "${SESSION_SECRET}"
+      PUBLIC_ORIGIN: "https://${DOMAIN}"
+      NODE_OPTIONS: "--max-old-space-size=192"
     volumes:
       - "./data:/app/data"
     networks:
       - "plazma-network"
     read_only: true
     tmpfs:
-      - "/tmp:size=128m"
-      - "/home/node:size=16m,uid=1000,gid=1000"
+      - "/tmp:size=16m"
     cap_drop:
       - "ALL"
     security_opt:
@@ -89,8 +97,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: "512M"
-          pids: 256
+          memory: "320M"
+          pids: 128
     logging:
       driver: "json-file"
       options:

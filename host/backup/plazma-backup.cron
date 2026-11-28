@@ -1,2 +1,2 @@
 # /etc/cron.d/plazma-backup
-0 0 * * * root /usr/local/sbin/plazma-backup /opt/plazma/data/dia.json /root/backup
+0 0 * * * root /usr/local/sbin/plazma-backup /opt/plazma/data /root/backup
