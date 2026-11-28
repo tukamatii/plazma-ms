@@ -112,6 +112,24 @@ test('computeDia: ошибка в настройках', () => {
 	}
 });
 
+test('computeDia: значение на границе — норма; мин = макс', () => {
+	assert.equal(computeDia(dia({ min: '10', max: '12' }), cell(10)).status, 'ok');
+	assert.equal(computeDia(dia({ min: '10', max: '12' }), cell(12)).status, 'ok');
+	assert.deepEqual([5, 4, 6].map((v) => computeDia(dia({ min: '5', max: '5' }), cell(v)).status), ['ok', 'low', 'high']);
+});
+
+// Шкала справа налево, 0…SCALE: минимум у правого края, максимум у левого
+test('computeDia: положение кружка и краёв шкалы', () => {
+	const at = (v) => computeDia(dia({ min: '10', max: '12' }), cell(v)).scale;
+	assert.deepEqual([at(10).circlePos, at(11).circlePos, at(12).circlePos], [SCALE, SCALE / 2, 0]);
+	// ниже минимума на треть диапазона до значения: левый край на 2/3 шкалы, кружок у правого края
+	assert.ok(Math.abs(at(9).leftScalePos - SCALE * 2 / 3) < 1e-9);
+	assert.equal(at(9).circlePos, SCALE);
+	// выше максимума: правый край на треть, кружок у левого края
+	assert.ok(Math.abs(at(13).rightScalePos - SCALE / 3) < 1e-9);
+	assert.equal(at(13).circlePos, 0);
+});
+
 test('computeDia: мин = макс не ломает шкалу', () => {
 	for (const v of [5, 4, 6]) assert.ok(inScale(computeDia(dia({ min: '5', max: '5' }), cell(v)).scale));
 });
