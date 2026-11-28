@@ -5,3 +5,4 @@ traefik
 host
 app/node_modules
 app/data
+app/test

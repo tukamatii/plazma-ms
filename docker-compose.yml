@@ -83,6 +83,8 @@ services:
       SESSION_SECRET: "${SESSION_SECRET}"
       PUBLIC_ORIGIN: "https://${DOMAIN}"
       NODE_OPTIONS: "--max-old-space-size=192"
+      HISTORY_KEEP_DAYS: "${HISTORY_KEEP_DAYS:-365}"
+      HISTORY_KEEP_MB: "${HISTORY_KEEP_MB:-50}"
     volumes:
       - "./data:/app/data"
     networks:

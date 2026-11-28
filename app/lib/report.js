@@ -18,17 +18,26 @@ const num = (v, fallback = 0) => {
 	return Number.isNaN(n) ? fallback : n;
 };
 
-// Значение ячейки: формула — её посчитанный результат, rich text — склеенный текст
-const cellValue = (workbook, page, col, row) => {
-	let v;
+// Дефис между столбцом и строкой: ExcelJS обрывает адрес на нём, и «E4» + «4» не станет E44
+const getCell = (workbook, page, col, row) => {
 	try {
-		v = workbook.getWorksheet(page).getCell(col + '-' + row).value;
+		return workbook.getWorksheet(page).getCell(col + '-' + row);
 	} catch (e) {
 		return null;
 	}
+};
+
+// Значение ячейки: формула — её посчитанный результат, rich text — склеенный текст, ошибка — null
+const plainValue = (v) => {
 	if (v && typeof v === 'object' && ('formula' in v || 'sharedFormula' in v)) v = v.result;
 	if (v && typeof v === 'object' && Array.isArray(v.richText)) v = v.richText.map((t) => t.text).join('');
-	return v;
+	if (v && typeof v === 'object' && 'error' in v) v = null;
+	return v ?? null;
+};
+
+const cellValue = (workbook, page, col, row) => {
+	const cell = getCell(workbook, page, col, row);
+	return cell ? plainValue(cell.value) : null;
 };
 
 // { value, text, below }: value — число или null (нет данных), below — «< предела определения» (пишут и «≤»)
@@ -55,14 +64,14 @@ const STATUS_TEXT = {
 };
 
 // status: ok | low | high | below | nodata | invalid; display — текст на плашке; scale — позиции шкалы
-// в единицах старого шаблона (0…283 справа налево)
-const computeDia = (dia, workbook) => {
+// в единицах старого шаблона (0…283 справа налево). read(page, col, row) — значение ячейки пробы
+const computeDia = (dia, read) => {
 	const min = toNum(dia.min), max = toNum(dia.max), factor = num(dia.factor, 1);
 	if (Number.isNaN(min) || Number.isNaN(max) || min > max || Number.isNaN(toNum(dia.factor === '' ? 1 : dia.factor))) {
 		return { status: 'invalid', statusText: STATUS_TEXT.invalid, value: null, display: 'ошибка в настройках', scale: null };
 	}
 
-	const cell = parseCell(cellValue(workbook, dia.page, dia.col, dia.row));
+	const cell = parseCell(read(dia.page, dia.col, dia.row));
 	if (cell.value === null) return { status: 'nodata', statusText: STATUS_TEXT.nodata, value: null, display: 'нет данных', scale: null };
 
 	const val = Math.round(cell.value * factor * 1000) / 1000;
@@ -95,4 +104,4 @@ const computeDia = (dia, workbook) => {
 	};
 };
 
-module.exports = { SCALE, toNum, num, cellValue, parseCell, computeDia };
+module.exports = { SCALE, STATUS_TEXT, toNum, num, getCell, plainValue, cellValue, parseCell, computeDia };

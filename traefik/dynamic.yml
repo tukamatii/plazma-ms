@@ -14,12 +14,29 @@ http:
       service: "plazma"
       tls:
         certResolver: "le"
+    # dev-стенд из /opt/plazma-dev; пока он не запущен, отвечает 502
+    plazma-dev:
+      rule: 'Host(`plazma-dev.tukamat.ru`)'
+      entryPoints:
+        - "websecure"
+      middlewares:
+        - "plazma-ratelimit"
+        - "plazma-inflight"
+        - "plazma-body"
+        - "plazma-headers"
+      service: "plazma-dev"
+      tls:
+        certResolver: "le"
 
   services:
     plazma:
       loadBalancer:
         servers:
           - url: "http://plazma:3001"
+    plazma-dev:
+      loadBalancer:
+        servers:
+          - url: "http://plazma-dev:3001"
 
   middlewares:
     plazma-www:

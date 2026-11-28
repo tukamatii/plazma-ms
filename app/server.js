@@ -4,8 +4,9 @@ const JSZip = require('jszip');
 const path = require('path');
 const fs = require('fs');
 const { createSessions } = require('./lib/session');
-const { cellValue, computeDia } = require('./lib/report');
-const { renderReport } = require('./lib/pdf');
+const { openStore, ConflictError } = require('./lib/db');
+const { buildSamples, findSamples, findSample, withEdits, sampleValues, sampleReport, toEdit } = require('./lib/samples');
+const { renderReport, renderReports } = require('./lib/pdf');
 
 const port = process.env.PORT || 3001;
 
@@ -15,15 +16,23 @@ if (!APP_USER || !APP_PASSWORD || !SESSION_SECRET || SESSION_SECRET.length < 32)
 	process.exit(1);
 }
 
-const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
-const diaFile = path.join(dataDir, 'dia.json');
-const repFile = path.join(dataDir, 'rep.json');
-const uploadFile = path.join(dataDir, 'upload.xlsx');
-const uploadMetaFile = path.join(dataDir, 'upload.json');
+const envNumber = (name, fallback) => {
+	const v = Number(process.env[name] ?? fallback);
+	return Number.isFinite(v) && v >= 0 ? v : fallback;
+};
+const history = { keepDays: envNumber('HISTORY_KEEP_DAYS', 365), keepMb: envNumber('HISTORY_KEEP_MB', 50) };
 
+const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
-for (const file of [diaFile, repFile]) {
-	if (!fs.existsSync(file)) fs.copyFileSync(path.join(__dirname, 'defaults', path.basename(file)), file);
+
+let store;
+try {
+	store = openStore({ dataDir, defaultsDir: path.join(__dirname, 'defaults') });
+	const removed = store.prune(history);
+	if (removed) console.log('Автоочистка: удалено загрузок', removed);
+} catch (e) {
+	console.error('Хранилище недоступно:', e.message);
+	process.exit(1);
 }
 
 const sessions = createSessions({
@@ -34,54 +43,45 @@ const sessions = createSessions({
 	revokeFile: path.join(dataDir, 'session.json'),
 });
 
-// Нет файла — значение по умолчанию; битый файл — ошибка, а не пустой список, который потом сохранится
-const readJson = (file, fallback) => {
-	try {
-		return JSON.parse(fs.readFileSync(file, 'utf8'));
-	} catch (e) {
-		if (e.code === 'ENOENT') return fallback;
-		throw e;
-	}
-};
-
-const writeAtomic = (file, data) => {
-	fs.writeFileSync(file + '.tmp', data);
-	fs.renameSync(file + '.tmp', file);
-};
-
-// Книга Excel разбирается один раз и живёт в памяти, пока файл не заменят;
-// параллельные запросы ждут одну и ту же загрузку
-let workbookCache = { mtimeMs: 0, workbook: null };
-let loading = null;
-const loadWorkbook = async () => {
-	let stat;
-	try {
-		stat = fs.statSync(uploadFile);
-	} catch (e) {
-		return null;
-	}
-	if (workbookCache.mtimeMs === stat.mtimeMs) return workbookCache.workbook;
-	if (loading && loading.mtimeMs === stat.mtimeMs) return loading.promise;
-	const promise = (async () => {
-		const workbook = new ExcelJS.Workbook();
-		await workbook.xlsx.readFile(uploadFile);
-		workbookCache = { mtimeMs: stat.mtimeMs, workbook };
-		return workbook;
-	})().finally(() => {
-		if (loading && loading.promise === promise) loading = null;
-	});
-	loading = { mtimeMs: stat.mtimeMs, promise };
+// Разобранные книги Excel держим для двух последних загрузок (~11 МБ кучи на книгу);
+// параллельные запросы к одной загрузке ждут одно и то же чтение
+const WORKBOOK_CACHE = 2;
+const workbooks = new Map();
+const cacheWorkbook = (id, promise) => {
+	workbooks.delete(id);
+	workbooks.set(id, promise);
+	while (workbooks.size > WORKBOOK_CACHE) workbooks.delete(workbooks.keys().next().value);
 	return promise;
 };
+const loadWorkbook = (id) => {
+	if (workbooks.has(id)) return cacheWorkbook(id, workbooks.get(id));
+	const promise = (async () => {
+		const workbook = new ExcelJS.Workbook();
+		await workbook.xlsx.load(store.getUploadXlsx(id));
+		return workbook;
+	})();
+	promise.catch(() => workbooks.delete(id));
+	return cacheWorkbook(id, promise);
+};
+const forgetDeletedWorkbooks = () => {
+	for (const id of workbooks.keys()) if (!store.getUploadMeta(id)) workbooks.delete(id);
+};
 
-// PDF собираются по одному; больше трёх в очереди — «занято», чтобы не упереться в лимит памяти
-let pdfChain = Promise.resolve(), pdfWaiting = 0;
+// PDF собираются по одному; больше трёх в очереди — «занято», чтобы не упереться в лимит памяти.
+// Выгрузка всех проб — одна задача, и одновременно идёт только одна
+let pdfChain = Promise.resolve(), pdfWaiting = 0, batchRunning = false;
+const busy = () => Object.assign(new Error('busy'), { busy: true });
 const serialPdf = (fn) => {
-	if (pdfWaiting >= 3) return Promise.reject(Object.assign(new Error('busy'), { busy: true }));
+	if (pdfWaiting >= 3) return Promise.reject(busy());
 	pdfWaiting++;
 	const job = pdfChain.then(fn).finally(() => pdfWaiting--);
 	pdfChain = job.catch(() => {});
 	return job;
+};
+const serialBatch = (fn) => {
+	if (batchRunning) return Promise.reject(busy());
+	batchRunning = true;
+	return serialPdf(fn).finally(() => (batchRunning = false));
 };
 
 // xlsx — это zip: размеры после распаковки видны в оглавлении архива до самой распаковки
@@ -99,28 +99,11 @@ const checkZipSizes = async (buffer) => {
 	return total <= MAX_UNZIPPED_BYTES;
 };
 
-const excelInfo = () => (fs.existsSync(uploadFile) ? readJson(uploadMetaFile, { name: 'upload.xlsx', uploadedAt: null }) : null);
-
-const preview = async () => {
-	const workbook = await loadWorkbook();
-	if (!workbook) return null;
-	const rep = readJson(repFile, {});
-	const mark = cellValue(workbook, rep.markPage, rep.markCol, rep.markRow);
-	return {
-		mark: mark == null ? null : String(mark),
-		rows: readJson(diaFile, []).map((dia) => {
-			const { status, statusText, display } = computeDia(dia, workbook);
-			return { status, statusText, display };
-		}),
-	};
-};
-
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (res, status, message) => res.status(status).json({ message });
-
-const REP_FIELDS = ['number', 'date', 'zakaz4ik', 'obem', 'dateOtb', 'dataAnalize', 'mark', 'markPage', 'markCol', 'markRow', 'pribor'];
-const DIA_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin'];
-const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, obj[f] == null ? '' : String(obj[f]).slice(0, 500)]));
+const failText = (res, status, message) => res.status(status).type('text/plain; charset=utf-8').send(message);
+const positiveInt = (s) => (/^[1-9]\d{0,9}$/.test(String(s)) ? Number(s) : null);
+const fileName = (name) => String(name).replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, '_').trim().slice(0, 150) || 'Отчет';
 
 const app = express();
 app.disable('x-powered-by');
@@ -129,12 +112,11 @@ app.set('trust proxy', false);
 app.set('case sensitive routing', true);
 app.set('strict routing', true);
 
-// ok, только если данные читаются и в папку можно писать — иначе сохранение сломано, хотя процесс жив
+// ok, только если база читается и в папку можно писать — иначе сохранение сломано, хотя процесс жив
 app.get('/healthz', (req, res) => {
 	try {
 		fs.accessSync(dataDir, fs.constants.R_OK | fs.constants.W_OK);
-		JSON.parse(fs.readFileSync(diaFile, 'utf8'));
-		JSON.parse(fs.readFileSync(repFile, 'utf8'));
+		if (!store.check()) throw new Error('SELECT 1 failed');
 		res.type('text/plain').send('ok');
 	} catch (e) {
 		console.error('healthz', e.message);
@@ -176,89 +158,198 @@ app.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
 });
 
 // Выход завершает все сессии: пользователь один, «выйти везде» — ожидаемое поведение
-app.post('/api/logout', (req, res, next) => {
-	try {
-		if (sessions.fromRequest(req)) sessions.revokeAll();
-		sessions.clearCookie(res);
-		res.status(204).end();
-	} catch (e) {
-		next(e);
-	}
+app.post('/api/logout', (req, res) => {
+	if (sessions.fromRequest(req)) sessions.revokeAll();
+	sessions.clearCookie(res);
+	res.status(204).end();
 });
 
 app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
 
-app.get('/api/state', async (req, res, next) => {
+app.get('/api/settings', (req, res) => res.json(store.getSettings()));
+
+const CONFLICT_TEXT = {
+	elements: 'Элементы изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
+	common: 'Общие поля изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
+};
+const validPart = (value, rev, check) => value === undefined || (check(value) && Number.isInteger(rev));
+app.put('/api/settings', express.json({ limit: '1mb' }), (req, res) => {
+	const body = isObject(req.body) ? req.body : {};
+	const { common, commonRev, elements, elementsRev } = body;
+	const valid = validPart(common, commonRev, isObject)
+		&& validPart(elements, elementsRev, (v) => Array.isArray(v) && v.length <= 500 && v.every(isObject));
+	if (!valid) return fail(res, 400, 'Неверный формат настроек');
 	try {
-		res.json({ rep: readJson(repFile, {}), arrDiagram: readJson(diaFile, []), excel: excelInfo(), preview: await preview() });
+		res.json(store.saveSettings({ common, commonRev, elements, elementsRev }));
 	} catch (e) {
-		next(e);
+		if (e instanceof ConflictError) return res.status(409).json({ message: CONFLICT_TEXT[e.part], conflict: e.part });
+		throw e;
 	}
 });
 
-app.put('/api/settings', express.json({ limit: '1mb' }), async (req, res, next) => {
-	const { rep, arrDiagram } = isObject(req.body) ? req.body : {};
-	if (!isObject(rep) || !Array.isArray(arrDiagram) || arrDiagram.length > 500 || !arrDiagram.every(isObject)) {
-		return fail(res, 400, 'Неверный формат настроек');
-	}
-	try {
-		writeAtomic(repFile, JSON.stringify(pick(rep, REP_FIELDS), null, 2));
-		writeAtomic(diaFile, JSON.stringify(arrDiagram.map((d) => pick(d, DIA_FIELDS)), null, 2));
-		res.json({ preview: await preview() });
-	} catch (e) {
-		next(e);
-	}
-});
+app.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-app.put('/api/excel', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res, next) => {
+app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res) => {
 	const body = req.body;
 	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return fail(res, 400, 'Нужен файл Excel в формате .xlsx');
-	let workbook;
+	const workbook = new ExcelJS.Workbook();
 	try {
 		if (!(await checkZipSizes(body))) return fail(res, 400, 'Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
-		workbook = new ExcelJS.Workbook();
 		await workbook.xlsx.load(body);
 	} catch (e) {
 		return fail(res, 400, 'Не получилось прочитать файл. Сохраните его в Excel как .xlsx и загрузите снова');
 	}
+	let name = 'upload.xlsx';
 	try {
-		let name = 'upload.xlsx';
-		try {
-			name = decodeURIComponent(req.get('x-file-name') || name).replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || name;
-		} catch (e) {}
-		writeAtomic(uploadFile, body);
-		writeAtomic(uploadMetaFile, JSON.stringify({ name, uploadedAt: new Date().toISOString() }));
-		// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
-		workbookCache = { mtimeMs: fs.statSync(uploadFile).mtimeMs, workbook };
-		res.json({ excel: excelInfo(), preview: await preview() });
+		name = decodeURIComponent(req.get('x-file-name') || name);
+	} catch (e) {}
+	const marks = findSamples(workbook, store.getSettings().common).samples.map((s) => s.mark);
+	const upload = store.addUpload({ name, xlsx: body, marks });
+	// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
+	cacheWorkbook(upload.id, Promise.resolve(workbook));
+	const removed = store.prune(history);
+	if (removed) forgetDeletedWorkbooks();
+	res.status(201).json({ upload, removed });
+});
+
+app.delete('/api/uploads/:id', (req, res) => {
+	const id = positiveInt(req.params.id);
+	try {
+		if (!id || !store.deleteUpload(id)) return fail(res, 404, 'Такой загрузки нет');
 	} catch (e) {
-		next(e);
+		if (e instanceof ConflictError) return fail(res, 409, 'Последнюю загрузку удалить нельзя');
+		throw e;
+	}
+	workbooks.delete(id);
+	res.status(204).end();
+});
+
+const GONE = 'Загрузка удалена или не найдена. Откройте последнюю загрузку';
+// Загрузка из адреса с книгой и настройками для неё: снимок архива или текущие (?settings=current)
+const uploadContext = async (req) => {
+	const id = positiveInt(req.params.id);
+	const meta = id && store.getUploadMeta(id);
+	if (!meta) return null;
+	const settings = store.settingsFor(id, req.query.settings === 'current' ? 'current' : 'snapshot');
+	return { meta, settings, workbook: await loadWorkbook(id) };
+};
+const sampleOf = (ctx, rowParam) => {
+	const row = positiveInt(rowParam);
+	const sample = row && findSample(ctx.workbook, ctx.settings.common, row);
+	return sample ? withEdits(sample, store.getEdits(ctx.meta.id)) : null;
+};
+const includedSamples = (ctx) => {
+	const edits = store.getEdits(ctx.meta.id);
+	return findSamples(ctx.workbook, ctx.settings.common).samples.map((s) => withEdits(s, edits)).filter((s) => s.include);
+};
+
+app.get('/api/uploads/:id/samples', async (req, res) => {
+	const ctx = await uploadContext(req);
+	if (!ctx) return fail(res, 404, GONE);
+	const { samples, warning } = buildSamples(ctx.workbook, ctx.settings, store.getEdits(ctx.meta.id));
+	res.json({
+		upload: ctx.meta,
+		samples,
+		warning,
+		settingsMode: ctx.settings.mode,
+		snapshotCommon: ctx.settings.mode === 'snapshot' ? ctx.settings.common : null,
+	});
+});
+
+const validEdit = (e) => isObject(e) && typeof e.mark === 'string' && e.mark.trim() !== '' && e.mark.length <= 500;
+app.patch('/api/uploads/:id/samples', express.json({ limit: '1mb' }), (req, res) => {
+	const id = positiveInt(req.params.id);
+	if (!id || !store.getUploadMeta(id)) return fail(res, 404, GONE);
+	const edits = isObject(req.body) ? req.body.edits : null;
+	if (!Array.isArray(edits) || edits.length > 1000 || !edits.every(validEdit)) return fail(res, 400, 'Неверный формат правок');
+	store.saveEdits(id, edits.map(toEdit));
+	res.status(204).end();
+});
+
+app.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
+	const ctx = await uploadContext(req);
+	if (!ctx) return fail(res, 404, GONE);
+	const sample = sampleOf(ctx, req.params.row);
+	if (!sample) return fail(res, 404, 'Такой пробы нет');
+	res.json({ row: sample.row, mark: sample.mark, values: sampleValues(ctx.workbook, ctx.settings, sample.row) });
+});
+
+const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.type(type)
+	.set('Cache-Control', 'no-store')
+	.set('Content-Disposition', `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`)
+	.send(buffer);
+const BUSY_TEXT = 'Сейчас собираются другие отчёты. Попробуйте через минуту.';
+const NOTHING_TEXT = 'Ни одна проба не отмечена для выгрузки.';
+const baseName = (meta) => meta.name.replace(/\.xlsx$/i, '');
+
+app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
+	const ctx = await uploadContext(req);
+	if (!ctx) return failText(res, 404, GONE);
+	const sample = sampleOf(ctx, req.params.row);
+	if (!sample) return failText(res, 404, 'Такой пробы нет.');
+	try {
+		const pdf = await serialPdf(() => renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) }));
+		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(`Отчет ${sample.mark}`) + '.pdf', fallback: 'report.pdf' });
+	} catch (e) {
+		if (e.busy) return failText(res, 503, BUSY_TEXT);
+		throw e;
 	}
 });
 
-app.get('/api/pdf', async (req, res, next) => {
+app.get('/api/uploads/:id/pdf', async (req, res) => {
+	const ctx = await uploadContext(req);
+	if (!ctx) return failText(res, 404, GONE);
+	const samples = includedSamples(ctx);
+	if (!samples.length) return failText(res, 409, NOTHING_TEXT);
 	try {
-		const workbook = await loadWorkbook();
-		if (!workbook) return res.status(409).type('text/plain; charset=utf-8').send('Сначала загрузите Excel-файл.');
-		const rep = readJson(repFile, {});
-		const mark = cellValue(workbook, rep.markPage, rep.markCol, rep.markRow);
-		const pdf = await serialPdf(() => renderReport({ arrDia: readJson(diaFile, []), rep: { ...rep, mark: mark ?? '' }, workbook }));
-		const name = `Отчет ${rep.number || ''}`.trim().replace(/[\\/:*?"<>|]/g, '_') + '.pdf';
-		res.type('application/pdf')
-			.set('Cache-Control', 'no-store')
-			.set('Content-Disposition', `inline; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`)
-			.send(pdf);
+		const title = `Отчеты ${baseName(ctx.meta)}`;
+		const reports = samples.map((s) => sampleReport(ctx.workbook, ctx.settings, s));
+		const pdf = await serialBatch(() => renderReports({ arrDia: ctx.settings.elements, reports, title }));
+		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(title) + '.pdf', fallback: 'reports.pdf' });
 	} catch (e) {
-		if (e.busy) return res.status(503).type('text/plain; charset=utf-8').send('Сейчас собираются другие отчёты. Обновите страницу через минуту.');
-		next(e);
+		if (e.busy) return failText(res, 503, BUSY_TEXT);
+		throw e;
+	}
+});
+
+// В архиве файл на пробу; совпавшие имена получают « (2)», « (3)»
+const uniqueNames = () => {
+	const used = new Set();
+	return (name) => {
+		let candidate = name;
+		for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${name} (${n})`;
+		used.add(candidate.toLowerCase());
+		return candidate;
+	};
+};
+
+app.get('/api/uploads/:id/zip', async (req, res) => {
+	const ctx = await uploadContext(req);
+	if (!ctx) return failText(res, 404, GONE);
+	const samples = includedSamples(ctx);
+	if (!samples.length) return failText(res, 409, NOTHING_TEXT);
+	try {
+		const zip = await serialBatch(async () => {
+			const archive = new JSZip();
+			const unique = uniqueNames();
+			for (const sample of samples) {
+				const pdf = await renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) });
+				archive.file(unique(fileName(`Отчет ${sample.mark}`)) + '.pdf', pdf);
+			}
+			return archive.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+		});
+		sendFile(res, zip, { type: 'application/zip', disposition: 'attachment', name: fileName(`Отчеты ${baseName(ctx.meta)}`) + '.zip', fallback: 'reports.zip' });
+	} catch (e) {
+		if (e.busy) return failText(res, 503, BUSY_TEXT);
+		throw e;
 	}
 });
 
 app.use('/api', (req, res) => fail(res, 404, 'Нет такого адреса'));
 
 app.use((err, req, res, next) => {
-	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/excel' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
+	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/uploads' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
 	if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
 	console.error(err);
 	fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');

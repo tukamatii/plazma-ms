@@ -118,7 +118,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .w-ocean { width: 84px; text-align: right; }
 .w-gap { width: 56px; text-align: right; }
 .c-addr { white-space: nowrap; }
-.c-value { min-width: 150px; }
 .c-handle { width: 32px; padding-inline: 4px 0 !important; }
 .c-del { width: 1%; text-align: right; }
 .handle {
@@ -151,6 +150,63 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .toast .btn { color: var(--bg); }
 .toast .btn:hover { border-color: color-mix(in srgb, var(--bg) 40%, transparent); color: var(--bg); }
 
+/* Вкладки «Пробы» и «Элементы и пороги» */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); overflow-x: auto; }
+.tab {
+	display: inline-flex; align-items: baseline; gap: 6px;
+	min-height: 40px; padding: 8px 14px; margin-bottom: -1px;
+	border: 0; border-bottom: 3px solid transparent; background: transparent;
+	color: var(--ink-2); font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--amber); }
+.panel { display: grid; gap: 28px; }
+.step-last { border-bottom: 0; padding-bottom: 0; }
+.common-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* История загрузок и архив */
+.history { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
+.history-pick { flex: 1 1 320px; max-width: 560px; }
+.history .hint { flex-basis: 100%; }
+.archive {
+	display: grid; gap: 8px; padding: 12px 16px;
+	border: 1px solid color-mix(in srgb, var(--amber) 60%, var(--rule)); border-radius: 8px; background: var(--amber-soft);
+}
+.archive p { margin: 0; }
+.seg { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.seg label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.warning { margin: 0; color: var(--warn); font-size: var(--fs-s); }
+
+/* Таблица проб — в стиле реестра элементов */
+.samples td { white-space: nowrap; }
+.samples tr.is-off td:not(.c-check):not(.c-actions) { opacity: .55; }
+.c-check { width: 36px; text-align: center; }
+.c-check input { width: 18px; height: 18px; accent-color: var(--ink); }
+.c-mark { min-width: 200px; }
+.row-no { color: var(--ink-3); font-size: var(--fs-xs); }
+.w-number { width: 120px; }
+.w-client { width: 170px; }
+.w-date { width: 108px; }
+.c-summary { display: flex; gap: 4px; align-items: center; min-height: 36px; }
+.c-summary .chip { padding: 1px 7px; font-size: var(--fs-xs); }
+.c-actions { text-align: right; }
+.c-actions .btn { min-height: 30px; padding: 0 10px; }
+
+/* Диалог «Значения» */
+.values {
+	width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 48px); padding: 0;
+	border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); color: var(--ink);
+	box-shadow: var(--shadow-float);
+}
+.values::backdrop { background: rgb(15 16 20 / .5); }
+.values[open] { display: grid; grid-template-rows: auto 1fr; }
+.values-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+.values-head h2 { font-size: var(--fs-l); }
+.values > .hint, .values > .error { padding: 16px; }
+.values-scroll { overflow: auto; }
+.values .elements td { padding: 6px 10px; }
+.values .elements th { padding: 8px 10px; }
+
 @media (max-width: 900px) {
 	.report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.mark { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -158,6 +214,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 }
 @media (max-width: 520px) {
 	.report-grid { grid-template-columns: minmax(0, 1fr); }
+	.common-grid { grid-template-columns: minmax(0, 1fr); }
 	.span-2 { grid-column: auto; }
 	.brand span { display: none; }
 	.save-state { font-size: var(--fs-xs); white-space: normal; text-align: right; }

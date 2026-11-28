@@ -167,22 +167,7 @@ const drawRow = (doc, dia, calc, x0, y, width) => {
 	doc.text(ocean, x0 + c1 + c2 + 3, y + (ROW_H - oceanH) / 2, { width: c3 - 6, height: ROW_H - 4, align: 'center', ellipsis: true });
 };
 
-// arrDia — настройки элементов, rep — шапка (mark уже прочитана из Excel), workbook — книга ExcelJS
-const renderReport = ({ arrDia, rep, workbook }) => new Promise((resolve, reject) => {
-	const doc = new PDFDocument({
-		size: 'A4',
-		margin: MARGIN,
-		info: { Title: `Отчет № ${rep.number ?? ''}`.trim(), Author: 'Химическая лаборатория ПЛАЗМА-МС' },
-	});
-	doc.registerFont('regular', FONT.regular);
-	doc.registerFont('medium', FONT.medium);
-	doc.registerFont('bold', FONT.bold);
-
-	const chunks = [];
-	doc.on('data', (c) => chunks.push(c));
-	doc.on('end', () => resolve(Buffer.concat(chunks)));
-	doc.on('error', reject);
-
+const drawReport = (doc, arrDia, { rep, read }) => {
 	const x0 = MARGIN, width = doc.page.width - 2 * MARGIN, bottom = doc.page.height - MARGIN;
 	let y = drawHeader(doc, rep, x0, MARGIN, width);
 	for (const dia of arrDia) {
@@ -190,11 +175,41 @@ const renderReport = ({ arrDia, rep, workbook }) => new Promise((resolve, reject
 			doc.addPage();
 			y = MARGIN;
 		}
-		drawRow(doc, dia, computeDia(dia, workbook), x0, y, width);
+		drawRow(doc, dia, computeDia(dia, read), x0, y, width);
 		// отступ из настроек: 0…300 pt, отрицательный налезал бы на строки выше
 		y += ROW_H + Math.min(Math.max(num(dia.margin), 0), 300);
 	}
-	doc.end();
-});
+};
 
-module.exports = { renderReport };
+// arrDia — настройки элементов; reports — [{ rep: шапка пробы, read: читатель ячеек пробы }].
+// Каждый отчёт с новой страницы; между отчётами отдаём цикл событий, чтобы /healthz отвечал
+const renderReports = async ({ arrDia, reports, title }) => {
+	const doc = new PDFDocument({
+		size: 'A4',
+		margin: MARGIN,
+		autoFirstPage: false,
+		info: { Title: title, Author: 'Химическая лаборатория ПЛАЗМА-МС' },
+	});
+	doc.registerFont('regular', FONT.regular);
+	doc.registerFont('medium', FONT.medium);
+	doc.registerFont('bold', FONT.bold);
+
+	const chunks = [];
+	const done = new Promise((resolve, reject) => {
+		doc.on('data', (c) => chunks.push(c));
+		doc.on('end', () => resolve(Buffer.concat(chunks)));
+		doc.on('error', reject);
+	});
+
+	for (const report of reports) {
+		doc.addPage();
+		drawReport(doc, arrDia, report);
+		await new Promise((r) => setImmediate(r));
+	}
+	doc.end();
+	return done;
+};
+
+const renderReport = ({ arrDia, rep, read }) => renderReports({ arrDia, reports: [{ rep, read }], title: `Отчет № ${rep.number ?? ''}`.trim() });
+
+module.exports = { renderReport, renderReports };

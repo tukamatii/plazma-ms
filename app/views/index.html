@@ -34,82 +34,142 @@
 	<p class="sr-only" role="status" aria-live="polite">{{ announce }}</p>
 
 	<main class="wrap page" v-if="loaded">
-		<h1 class="sr-only">Отчёт об анализе воды</h1>
+		<h1 class="sr-only">Отчёты об анализе воды</h1>
 
-		<section class="step" aria-labelledby="step-report">
-			<div class="step-head">
-				<span class="step-no" aria-hidden="true">1</span>
-				<h2 id="step-report">Данные отчёта</h2>
-			</div>
-			<div class="report-grid">
-				<label class="field"><span>Номер отчёта</span><input class="input" id="rep-number" v-model="rep.number"></label>
-				<label class="field"><span>Дата отчёта</span><input class="input" id="rep-date" v-model="rep.date" placeholder="дд.мм.гггг"></label>
-				<label class="field span-2"><span>Заказчик</span><input class="input" id="rep-client" v-model="rep.zakaz4ik"></label>
-				<label class="field"><span>Объём аквариума, л</span><input class="input" id="rep-volume" v-model="rep.obem"></label>
-				<label class="field"><span>Дата отбора</span><input class="input" id="rep-sampled" v-model="rep.dateOtb" placeholder="дд.мм.гггг"></label>
-				<label class="field"><span>Дата анализа</span><input class="input" id="rep-analysed" v-model="rep.dataAnalize" placeholder="дд.мм.гггг"></label>
-				<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="rep.pribor"></label>
-			</div>
-			<fieldset class="mark">
-				<legend>Маркировка пробы берётся из ячейки Excel</legend>
-				<label class="field"><span>Лист</span><input class="input mono" id="mark-page" v-model="rep.markPage"></label>
-				<label class="field"><span>Столбец</span><input class="input mono" id="mark-col" v-model="rep.markCol"></label>
-				<label class="field"><span>Строка</span><input class="input mono" id="mark-row" v-model="rep.markRow" inputmode="numeric"></label>
-				<div class="mark-value">
-					<span>В отчёте будет</span>
-					<strong class="mono" v-if="preview && preview.mark">{{ preview.mark }}</strong>
-					<em v-else-if="preview">ячейка пустая</em>
-					<em v-else>после загрузки Excel</em>
+		<div class="tabs" role="tablist" aria-label="Разделы" @keydown.left.prevent="switchTab(-1)" @keydown.right.prevent="switchTab(1)">
+			<button class="tab" type="button" role="tab" id="tab-samples" aria-controls="panel-samples" ref="tab-samples"
+				:aria-selected="tab === 'samples' ? 'true' : 'false'" :tabindex="tab === 'samples' ? 0 : -1" @click="setTab('samples')">
+				Пробы <span class="count" v-if="samples.length">{{ samples.length }}</span>
+			</button>
+			<button class="tab" type="button" role="tab" id="tab-elements" aria-controls="panel-elements" ref="tab-elements"
+				:aria-selected="tab === 'elements' ? 'true' : 'false'" :tabindex="tab === 'elements' ? 0 : -1" @click="setTab('elements')">
+				Элементы и пороги <span class="count">{{ arrDiagram.length }}</span>
+			</button>
+		</div>
+
+		<div class="panel" role="tabpanel" id="panel-samples" aria-labelledby="tab-samples" v-show="tab === 'samples'">
+			<section class="step" aria-labelledby="step-common">
+				<div class="step-head">
+					<span class="step-no" aria-hidden="true">1</span>
+					<h2 id="step-common">Общие данные отчётов</h2>
 				</div>
-			</fieldset>
-		</section>
+				<div class="report-grid common-grid">
+					<label class="field"><span>Дата отчёта</span><input class="input" id="rep-date" v-model="common.date" placeholder="дд.мм.гггг"></label>
+					<label class="field"><span>Дата анализа</span><input class="input" id="rep-analysed" v-model="common.dataAnalize" placeholder="дд.мм.гггг"></label>
+					<label class="field"><span>Прибор</span><input class="input" id="rep-device" v-model="common.pribor"></label>
+				</div>
+				<fieldset class="mark">
+					<legend>Пробы — строки Excel ниже строки-шаблона</legend>
+					<label class="field"><span>Лист</span><input class="input mono" id="mark-page" v-model="common.markPage"></label>
+					<label class="field"><span>Столбец маркировки</span><input class="input mono" id="mark-col" v-model="common.markCol"></label>
+					<label class="field"><span>Строка-шаблон</span><input class="input mono" id="mark-row" v-model="common.markRow" inputmode="numeric"></label>
+					<div class="mark-value">
+						<span>Найдено проб</span>
+						<strong class="mono" v-if="sampleData">{{ samples.length }}</strong>
+						<em v-else>после загрузки Excel</em>
+					</div>
+				</fieldset>
+			</section>
 
-		<section class="step" aria-labelledby="step-excel">
-			<div class="step-head">
-				<span class="step-no" aria-hidden="true">2</span>
-				<h2 id="step-excel">Результаты из Excel</h2>
-			</div>
-			<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
-				@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
-				<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
-				<span class="drop-main" v-if="upload.busy">Загружаю {{ upload.name }}…</span>
-				<span class="drop-main" v-else-if="excel">
-					<span class="file-name">{{ excel.name }}</span>
-					<span class="drop-sub">{{ excel.uploadedAt ? 'загружен ' + formatTime(excel.uploadedAt) + ' · ' : '' }}перетащите сюда новый файл или нажмите, чтобы выбрать</span>
-				</span>
-				<span class="drop-main" v-else>
-					<span class="file-name">Перетащите сюда файл .xlsx</span>
-					<span class="drop-sub">или нажмите, чтобы выбрать на компьютере</span>
-				</span>
-			</label>
-			<p class="error" v-if="upload.error" role="alert">{{ upload.error }}</p>
-		</section>
+			<section class="step" aria-labelledby="step-excel">
+				<div class="step-head">
+					<span class="step-no" aria-hidden="true">2</span>
+					<h2 id="step-excel">Файл Excel</h2>
+				</div>
+				<div class="history" v-if="uploads.length">
+					<label class="field history-pick">
+						<span>Загрузка</span>
+						<select class="input" id="upload-pick" :value="uploadId" @change="selectUpload(Number($event.target.value))">
+							<option v-for="u in uploads" :key="u.id" :value="u.id">{{ u.name }} · {{ formatTime(u.uploadedAt) }}{{ u.current ? ' · текущая' : ' · архив' }}</option>
+						</select>
+					</label>
+					<button v-if="isArchive" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить из истории</button>
+					<p class="hint">История хранится {{ keep.keepDays }} дн., до {{ keep.keepMb }} МБ; старые загрузки удаляются сами.</p>
+				</div>
+				<div class="archive" v-if="isArchive" role="group" aria-labelledby="archive-title">
+					<p id="archive-title"><strong>Архивная загрузка.</strong> Пороги и общие поля для отчётов:</p>
+					<div class="seg">
+						<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot')"> на момент загрузки</label>
+						<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current')"> текущие</label>
+					</div>
+					<p class="hint" v-if="sampleData && sampleData.snapshotCommon">
+						Дата отчёта {{ sampleData.snapshotCommon.date || '—' }}, дата анализа {{ sampleData.snapshotCommon.dataAnalize || '—' }}, прибор {{ sampleData.snapshotCommon.pribor || '—' }}
+					</p>
+				</div>
+				<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
+					@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
+					<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
+					<span class="drop-main" v-if="upload.busy">Загружаю {{ upload.name }}…</span>
+					<span class="drop-main" v-else>
+						<span class="file-name">{{ uploads.length ? 'Загрузить новый файл .xlsx' : 'Перетащите сюда файл .xlsx' }}</span>
+						<span class="drop-sub">перетащите его сюда или нажмите, чтобы выбрать на компьютере</span>
+					</span>
+				</label>
+				<p class="error" v-if="upload.error" role="alert">{{ upload.error }}</p>
+			</section>
 
-		<section class="step" aria-labelledby="step-pdf">
-			<div class="step-head">
-				<span class="step-no" aria-hidden="true">3</span>
-				<h2 id="step-pdf">Отчёт PDF</h2>
-			</div>
-			<div class="pdf-row">
-				<button class="btn btn-primary" id="open-pdf" type="button" ref="pdfButton" :disabled="!excel || pdf.busy" @click="openPdf">
-					{{ pdf.busy ? 'Сохраняю и открываю…' : 'Открыть PDF' }}
-				</button>
-				<ul class="summary" v-if="preview" aria-label="Итог по элементам">
-					<li class="chip is-ok">{{ counts.ok }} в норме</li>
-					<li class="chip is-warn" v-if="counts.high + counts.low">{{ counts.high + counts.low }} вне нормы</li>
-					<li class="chip is-quiet" v-if="counts.below">{{ counts.below }} ниже предела определения</li>
-					<li class="chip is-empty" v-if="counts.nodata">{{ counts.nodata }} без данных</li>
-					<li class="chip is-bad" v-if="counts.invalid">{{ counts.invalid }} с ошибкой в настройках</li>
-				</ul>
-				<span class="hint" v-else>Сначала загрузите Excel</span>
-			</div>
-			<p class="error" v-if="pdf.error" role="alert">{{ pdf.error }}</p>
-		</section>
+			<section class="step step-last" aria-labelledby="step-samples">
+				<div class="step-head">
+					<span class="step-no" aria-hidden="true">3</span>
+					<h2 id="step-samples">Пробы и отчёты PDF</h2>
+				</div>
+				<p class="hint" v-if="!uploadId">Сначала загрузите Excel</p>
+				<template v-else>
+					<p class="warning" v-if="warningText" role="alert">{{ warningText }}</p>
+					<div class="pdf-row" v-if="samples.length">
+						<button class="btn btn-primary" type="button" :disabled="!includedCount || !!pdf.busy" @click="openAllPdf">
+							{{ pdf.busy === 'all' ? 'Собираю PDF…' : 'Все в один PDF (' + includedCount + ')' }}
+						</button>
+						<button class="btn" type="button" :disabled="!includedCount || !!pdf.busy" @click="downloadZip">
+							{{ pdf.busy === 'zip' ? 'Собираю архив…' : 'Скачать ZIP (' + includedCount + ')' }}
+						</button>
+						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для выгрузки' }}</span>
+					</div>
+					<p class="error" v-if="pdf.error" role="alert">{{ pdf.error }}</p>
+					<div class="table-scroll" v-if="samples.length">
+						<table class="elements samples">
+							<thead>
+								<tr>
+									<th class="c-check"><input type="checkbox" :checked="allIncluded" @change="toggleAll" aria-label="Отметить все пробы"></th>
+									<th>Маркировка</th>
+									<th>Отчет №</th>
+									<th>Заказчик</th>
+									<th>Дата отбора</th>
+									<th class="num">Объём, л</th>
+									<th>Итог</th>
+									<th class="c-actions"><span class="sr">Действия</span></th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="s in samples" :key="s.row" :class="{ 'is-off': !sampleFields[s.mark].include }">
+									<td class="c-check"><input type="checkbox" v-model="sampleFields[s.mark].include" @change="touchSample(s.mark)" :aria-label="'В выгрузку: ' + s.mark"></td>
+									<td class="c-mark"><span class="mono">{{ s.mark || '—' }}</span> <span class="row-no">стр. {{ s.row }}</span></td>
+									<td><input class="cell mono w-number" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'Номер отчёта, ' + s.mark"></td>
+									<td><input class="cell w-client" v-model="sampleFields[s.mark].zakaz4ik" @input="touchSample(s.mark)" :aria-label="'Заказчик, ' + s.mark"></td>
+									<td><input class="cell mono w-date" v-model="sampleFields[s.mark].dateOtb" @input="touchSample(s.mark)" placeholder="дд.мм.гггг" :aria-label="'Дата отбора, ' + s.mark"></td>
+									<td><input class="cell mono w-num" v-model="sampleFields[s.mark].obem" @input="touchSample(s.mark)" inputmode="decimal" :aria-label="'Объём аквариума, ' + s.mark"></td>
+									<td class="c-summary">
+										<span class="chip is-ok">{{ s.counts.ok }}</span>
+										<span class="chip is-warn" v-if="s.counts.high + s.counts.low" :title="'вне нормы'">{{ s.counts.high + s.counts.low }} вне</span>
+										<span class="chip is-empty" v-if="s.counts.nodata" title="без данных">{{ s.counts.nodata }} нет</span>
+										<span class="chip is-bad" v-if="s.counts.invalid" title="ошибка в настройках">{{ s.counts.invalid }} ош.</span>
+									</td>
+									<td class="c-actions">
+										<button class="btn btn-ghost" type="button" @click="openValues(s, $event)">Значения</button>
+										<button class="btn btn-ghost" type="button" :disabled="!!pdf.busy" @click="openSamplePdf(s)">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
+									</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				</template>
+			</section>
+		</div>
 
-		<section class="register" aria-labelledby="elements-title">
+		<section class="register panel" role="tabpanel" id="panel-elements" aria-labelledby="tab-elements" v-show="tab === 'elements'">
 			<div class="register-head">
-				<h2 id="elements-title">Элементы <span class="count">{{ arrDiagram.length }}</span></h2>
-				<p class="hint">Порядок строк — порядок в отчёте. Тяните строку за значок ⋮⋮ или встаньте на него клавишей Tab и нажимайте Alt+↑/↓.</p>
+				<h2 id="elements-title">Элементы и пороги <span class="count">{{ arrDiagram.length }}</span></h2>
+				<p class="hint">Общие для всех проб. Порядок строк — порядок в отчёте. Тяните строку за значок ⋮⋮ или встаньте на него клавишей Tab и нажимайте Alt+↑/↓.</p>
 			</div>
 			<div class="table-scroll">
 				<table class="elements">
@@ -117,7 +177,6 @@
 						<tr>
 							<th class="c-handle"><span class="sr">Порядок</span></th>
 							<th class="c-name">Название</th>
-							<th class="c-value">Значение</th>
 							<th>Лист</th>
 							<th class="ctr">Ячейка</th>
 							<th class="num">Множитель</th>
@@ -138,14 +197,6 @@
 									@dragstart="dragStart(index, $event)" @keydown.alt.up.prevent="move(index, -1)" @keydown.alt.down.prevent="move(index, 1)">⋮⋮</span>
 							</td>
 							<td class="c-name"><input class="cell" :id="'name-' + item._id" v-model="item.name" :aria-label="'Название, строка ' + (index + 1)"></td>
-							<td class="c-value">
-								<span v-if="rowPreview(index)" class="chip" :class="'is-' + chipKind(rowPreview(index).status)" :title="rowPreview(index).statusText || 'Проверьте мин, макс и множитель'">
-									<template v-if="rowPreview(index).status === 'nodata'">нет данных</template>
-									<template v-else-if="rowPreview(index).status === 'invalid'">ошибка настроек</template>
-									<template v-else><span class="mono">{{ rowPreview(index).display }}</span> {{ item.unit }}</template>
-								</span>
-								<span v-else class="hint">—</span>
-							</td>
 							<td><input class="cell mono w-page" :id="'page-' + item._id" v-model="item.page" :aria-label="'Лист, ' + plain(item.name)"></td>
 							<td class="c-addr">
 								<input class="cell mono w-col" :id="'col-' + item._id" v-model="item.col" :aria-label="'Столбец, ' + plain(item.name)">
@@ -169,7 +220,7 @@
 					<tfoot>
 						<tr>
 							<td></td>
-							<td colspan="11">
+							<td colspan="10">
 								<form class="add" @submit.prevent="addRow">
 									<input class="input" id="new-name" ref="newName" v-model="newName" placeholder="Название нового элемента, например Литий" aria-label="Название нового элемента">
 									<button class="btn" type="submit" :disabled="!newName.trim()">Добавить</button>
@@ -181,6 +232,28 @@
 			</div>
 		</section>
 	</main>
+
+	<dialog class="values" ref="valuesDialog" aria-labelledby="values-title" @close="onValuesClose">
+		<div class="values-head">
+			<h2 id="values-title">Значения пробы <span class="mono">{{ values.sample ? values.sample.mark : '' }}</span></h2>
+			<button class="btn btn-ghost" type="button" @click="closeValues">Закрыть</button>
+		</div>
+		<p class="hint" v-if="values.loading">Считаю…</p>
+		<p class="error" v-else-if="values.error" role="alert">{{ values.error }}</p>
+		<div class="values-scroll" v-else>
+			<table class="elements">
+				<thead><tr><th>Элемент</th><th class="num">Значение</th><th>Ед. изм.</th><th>Статус</th></tr></thead>
+				<tbody>
+					<tr v-for="(v, i) in values.rows" :key="i">
+						<td>{{ plainName(v.name) }}</td>
+						<td class="num mono">{{ v.status === 'nodata' ? '—' : v.status === 'invalid' ? '' : v.display }}</td>
+						<td>{{ v.unit }}</td>
+						<td><span class="chip" :class="'is-' + chipKind(v.status)">{{ v.status === 'nodata' ? 'нет данных' : v.status === 'invalid' ? 'ошибка настроек' : v.statusText }}</span></td>
+					</tr>
+				</tbody>
+			</table>
+		</div>
+	</dialog>
 
 	<div class="toast" role="status" @focusin="pauseToast" @focusout="resumeToast"><template v-if="toast">
 		<span>{{ toast.text }}</span>
