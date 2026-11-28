@@ -342,9 +342,27 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal((await s.request('GET', `/api/uploads/${first.id}/pdf`)).status, 404);
 	});
 
-	test('выход завершает сессию', async () => {
+	test('«выйти» завершает только эту сессию, «выйти везде» — все', async () => {
+		const other = async () => {
+			const res = await s.request('POST', '/api/login', { body: { user: USER, password: PASSWORD }, auth: false });
+			return (res.headers.get('set-cookie') || '').split(';')[0];
+		};
+		const settingsWith = async (cookie) => (await s.request('GET', '/api/settings', { auth: false, headers: { cookie } })).status;
+
+		const phone = await other();
 		assert.equal((await s.request('POST', '/api/logout')).status, 204);
 		assert.equal((await s.json('GET', '/api/settings')).status, 401);
+		assert.equal(await settingsWith(phone), 200);
+		assert.equal((await s.request('POST', '/api/logout')).status, 204);
+
+		assert.equal((await s.json('POST', '/api/logout-all')).status, 401);
+		assert.equal(await settingsWith(phone), 200);
+		await s.login();
+		assert.equal((await s.request('POST', '/api/logout-all')).status, 204);
+		assert.equal((await s.json('GET', '/api/settings')).status, 401);
+		assert.equal(await settingsWith(phone), 401);
+		await s.login();
+		assert.equal((await s.json('GET', '/api/settings')).status, 200);
 	});
 });
 

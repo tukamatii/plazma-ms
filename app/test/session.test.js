@@ -85,3 +85,50 @@ test('смена пароля или секрета завершает сесс�
 	assert.equal(make(t, { secret: 'b'.repeat(64) }).fromRequest(reqWith(cookie)), false);
 	assert.equal(make(t, { user: 'other' }).fromRequest(reqWith(cookie)), false);
 });
+
+test('«выйти» отзывает только свой токен и переживает перезапуск', (t) => {
+	const revokeFile = tempFile(t);
+	const s = make(t, { revokeFile });
+	// чужой выдан раньше: «выйти везде» в этот момент отозвал бы и его
+	const other = issue(s);
+	const now = Date.now();
+	t.mock.method(Date, 'now', () => now + 1);
+	const mine = issue(s);
+	s.revoke(reqWith(mine));
+	assert.equal(s.fromRequest(reqWith(mine)), false);
+	assert.equal(s.fromRequest(reqWith(other)), true);
+	const restarted = make(t, { revokeFile });
+	assert.equal(restarted.fromRequest(reqWith(mine)), false);
+	assert.equal(restarted.fromRequest(reqWith(other)), true);
+});
+
+test('отозванный токен хранится, пока не истёк бы сам', (t) => {
+	const revokeFile = tempFile(t);
+	const s = make(t, { revokeFile });
+	const first = issue(s);
+	s.revoke(reqWith(first));
+	assert.equal(Object.keys(JSON.parse(fs.readFileSync(revokeFile, 'utf8')).revoked).length, 1);
+	const now = Date.now();
+	t.mock.method(Date, 'now', () => now + 31 * 24 * 3600 * 1000);
+	s.revoke(reqWith(issue(s)));
+	assert.equal(Object.keys(JSON.parse(fs.readFileSync(revokeFile, 'utf8')).revoked).length, 1);
+});
+
+test('«выйти» с недействительным токеном ничего не пишет', (t) => {
+	const revokeFile = tempFile(t);
+	const s = make(t, { revokeFile });
+	s.revoke({ headers: {} });
+	s.revoke({ headers: { cookie: '__Host-plazma_session=garbage' } });
+	assert.equal(fs.existsSync(revokeFile), false);
+});
+
+test('файл 2.0.0 без revoked читается', (t) => {
+	const revokeFile = tempFile(t);
+	const old = issue(make(t, { revokeFile }));
+	const now = Date.now();
+	fs.writeFileSync(revokeFile, JSON.stringify({ notBefore: now + 1000 }));
+	t.mock.method(Date, 'now', () => now + 2000);
+	const s = make(t, { revokeFile });
+	assert.equal(s.fromRequest(reqWith(old)), false);
+	assert.equal(s.fromRequest(reqWith(issue(s))), true);
+});
