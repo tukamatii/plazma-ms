@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 const { openStore, ConflictError } = require('../lib/db');
 
 const defaultsDir = path.join(__dirname, '..', 'defaults');
@@ -145,6 +146,34 @@ test('правки: только отличия, пустая правка уд�
 	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, selected: true });
 	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: null, selected: false }]);
 	assert.equal(store.getEdits(id).size, 0);
+});
+
+test('снимок: пороги прошлой загрузки не заменяются текущими', (t) => {
+	const store = open(t);
+	const setMax = (max) => {
+		const s = store.getSettings();
+		store.saveSettings({ elements: s.elements.map((e, i) => (i === 0 ? { ...e, max } : e)), elementsRev: s.elementsRev });
+	};
+	setMax('25');
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	store.addUpload({ name: 'b.xlsx', xlsx: fixture });
+	setMax('12');
+	assert.equal(store.settingsFor(a.id).elements[0].max, '25');
+	assert.equal(store.settingsFor(a.id, 'current').elements[0].max, '12');
+});
+
+test('переход схемы: сбой посреди — откат целиком, база прежней версии', (t) => {
+	const dataDir = tempDir(t);
+	const store = openStore({ dataDir, defaultsDir });
+	store.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	// база версии 1 без таблицы правок: добавить sample_count получится, колонки правок — нет
+	store.db.exec('DROP TABLE sample_edits; ALTER TABLE uploads DROP COLUMN sample_count; PRAGMA user_version = 1');
+	store.close();
+	assert.throws(() => openStore({ dataDir, defaultsDir }));
+	const db = new DatabaseSync(path.join(dataDir, 'plazma.db'));
+	t.after(() => db.close());
+	assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+	assert.ok(!db.prepare('PRAGMA table_info(uploads)').all().some((c) => c.name === 'sample_count'));
 });
 
 test('отметка для выгрузки: по умолчанию нет, в следующую загрузку не переходит, переход 4 → 5 снимает все', (t) => {

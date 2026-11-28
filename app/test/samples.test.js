@@ -295,7 +295,7 @@ test('дубли маркировки делят правки', () => {
 		sheet.getCell('A7').value = '1М1.12.2026 Иванов';
 		sheet.getCell('A8').value = '1М1.12.2026 Иванов';
 	});
-	const edits = new Map([['1М1.12.2026 Иванов', { number: null, zakaz4ik: null, dateOtb: null, obem: '50', skip: false }]]);
+	const edits = new Map([['1М1.12.2026 Иванов', { number: null, zakaz4ik: null, dateOtb: null, obem: '50', selected: false }]]);
 	const { samples } = buildSamples(workbook, { elements: [], common }, edits, new Map());
 	assert.deepEqual(samples.map((s) => [s.row, s.obem, s.dateOtb]), [[7, '50', '01.12.2026'], [8, '50', '01.12.2026']]);
 });
