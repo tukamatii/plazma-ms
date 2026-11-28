@@ -175,7 +175,17 @@ app.post('/api/logout', (req, res) => {
 	res.status(204).end();
 });
 
-app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
+// PDF открывается в новом окне браузера: там нужна страница со ссылкой на вход, а не JSON
+const PDF_PATH = /\/pdf$/;
+const SESSION_PAGE = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Сессия закончилась</title>'
+	+ '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+	+ '<body style="font-family: sans-serif; padding: 32px; line-height: 1.5"><h1 style="font-size: 20px">Сессия закончилась</h1>'
+	+ '<p>Войдите снова и откройте PDF ещё раз: <a href="/login">войти</a>.</p></body></html>';
+app.use('/api', (req, res, next) => {
+	if (sessions.fromRequest(req)) return next();
+	if (req.method === 'GET' && PDF_PATH.test(req.path)) return res.status(401).type('html').send(SESSION_PAGE);
+	fail(res, 401, 'Сессия закончилась, войдите снова');
+});
 
 // headerDefaults — что печатается в шапке PDF, пока поля реквизитов пусты
 const headerDefaults = { header: DEFAULT_HEADER.join('\n'), title: DEFAULT_TITLE };
@@ -517,6 +527,7 @@ app.use((err, req, res, next) => {
 	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/uploads' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
 	if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
 	console.error(err);
+	if (PDF_PATH.test(req.path)) return failText(res, 500, 'Ошибка на сервере, PDF не собран. Закройте окно и попробуйте ещё раз');
 	fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');
 });
 

@@ -60,23 +60,39 @@ const WARNINGS = {
 class AuthError extends Error {}
 class ConflictError extends Error {}
 
-async function api(method, url, body, headers = {}) {
-	let res;
+// после любого успешного ответа: сессия снова действует (страница снимает «сессия закончилась»)
+let onApiOk = () => {};
+const TIMEOUT_MS = 30000;
+const LONG_TIMEOUT_MS = 120000;
+
+// Без ответа дольше timeoutMs — «сервер не отвечает»: зависшее соединение не держит кнопки занятыми
+async function api(method, url, body, headers = {}, timeoutMs = TIMEOUT_MS) {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), timeoutMs);
 	try {
-		res = await fetch(url, {
-			method,
-			headers: body === undefined || body instanceof Blob ? headers : { 'Content-Type': 'application/json', ...headers },
-			body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
-		});
-	} catch (e) {
-		throw new Error('нет связи с сервером');
+		let res;
+		try {
+			res = await fetch(url, {
+				method,
+				headers: body === undefined || body instanceof Blob ? headers : { 'Content-Type': 'application/json', ...headers },
+				body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+				signal: abort.signal,
+			});
+		} catch (e) {
+			throw new Error(abort.signal.aborted ? 'сервер не отвечает' : 'нет связи с сервером');
+		}
+		if (res.status === 401) throw new AuthError('сессия закончилась');
+		const data = res.status === 204 ? null : await res.json().catch(() => null);
+		if (res.status === 409) throw Object.assign(new ConflictError((data && data.message) || 'конфликт'), { part: data && data.conflict });
+		if (!res.ok) throw Object.assign(new Error((data && data.message) || `ошибка сервера (${res.status})`), { status: res.status });
+		onApiOk();
+		return data;
+	} finally {
+		clearTimeout(timer);
 	}
-	if (res.status === 401) throw new AuthError('сессия закончилась');
-	const data = res.status === 204 ? null : await res.json().catch(() => null);
-	if (res.status === 409) throw new ConflictError((data && data.message) || 'конфликт');
-	if (!res.ok) throw Object.assign(new Error((data && data.message) || `ошибка сервера (${res.status})`), { status: res.status });
-	return data;
 }
+// ответы, которые повтор не исправит: неверный запрос, запрещено, слишком большой
+const FINAL_STATUSES = [400, 403, 413];
 
 const fileNameFrom = (res, fallback) => {
 	const m = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') || '');
@@ -110,7 +126,9 @@ createApp({
 		dirtyMarks: new Set(),
 		// общие поля открытого архива из его снимка; saved — то, что лежит на сервере
 		archive: { id: null, common: {}, rev: 0, saved: '' },
-		save: { state: 'idle', error: '', timer: null, pending: null, queued: false, retry: 0, conflict: false },
+		// conflict — какая часть разошлась с другой вкладкой ('common', 'elements', 'archiveCommon'); её правки ждут «Обновить данные»
+		save: { state: 'idle', error: '', timer: null, pending: null, queued: false, retry: 0, conflict: '' },
+		loadError: '',
 		sessionExpired: false,
 		upload: { busy: false, name: '', error: '', labelChanges: [] },
 		pdf: { busy: '', error: '' },
@@ -139,6 +157,16 @@ createApp({
 		},
 		dirtySettings() {
 			return json(this.common) !== this.saved.common || this.elementsJson !== this.saved.elements;
+		},
+		settingsBlocked() {
+			return this.save.conflict === 'common' || this.save.conflict === 'elements';
+		},
+		archiveBlocked() {
+			return this.save.conflict === 'archiveCommon' || this.save.conflict === 'current';
+		},
+		conflictText() {
+			const what = { common: 'Общие поля', elements: 'Пороги элементов', archiveCommon: 'Общие поля этой загрузки', current: 'Эту загрузку' }[this.save.conflict];
+			return what ? `${what} изменили в другой вкладке — ваши последние правки там не сохранены. Правки проб сохраняются как обычно.` : '';
 		},
 		dirtyArchive() {
 			return this.archive.id !== null && json(this.archive.common) !== this.archive.saved;
@@ -278,7 +306,13 @@ createApp({
 		});
 		window.addEventListener('online', () => this.save.state === 'error' && this.flushSave());
 		// вкладка, к которой вернулись, перечитывает то, что могли поменять в другой
-		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState !== 'visible') return;
+			// вошли в другой вкладке или связь вернулась — досохраняем, не дожидаясь новой правки
+			if (this.save.state === 'error') this.flushSave();
+			this.refresh();
+		});
+		onApiOk = () => (this.sessionExpired = false);
 		window.addEventListener('hashchange', () => (this.tab = tabFromHash()));
 		// файл, брошенный мимо зоны загрузки, браузер иначе откроет вместо страницы
 		const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
@@ -303,18 +337,45 @@ createApp({
 			this.uploads = data.uploads;
 			this.keep = { keepDays: data.keepDays, keepMb: data.keepMb };
 		},
+		// Ошибка не всплывает: вместо вечного «Читаю файл…» — текст и «Повторить»
 		async loadSamples() {
-			await this.fetchSamples();
-			// другая загрузка или режим — карточки закрываются; та же — раскрытые значения пересчитываются
-			const key = `${this.uploadId}:${this.settingsMode}`;
-			if (key !== this.cardsKey) {
-				this.cardsKey = key;
-				this.openRows = new Set();
-				this.cardValues = {};
-				this.editing = { row: null, part: '' };
-			} else this.loadValuesOf(this.samples.filter((s) => this.openRows.has(s.row)));
-			// счёт двигают загрузка Excel и год в дате отчёта — перечитываем вместе с пробами
-			await this.loadCounter();
+			this.loadError = '';
+			try {
+				await this.fetchSamples();
+				// другая загрузка или режим — карточки закрываются; та же — раскрытые значения пересчитываются
+				const key = `${this.uploadId}:${this.settingsMode}`;
+				if (key !== this.cardsKey) {
+					this.cardsKey = key;
+					this.openRows = new Set();
+					this.cardValues = {};
+					this.editing = { row: null, part: '' };
+				} else this.loadValuesOf(this.samples.filter((s) => this.openRows.has(s.row)));
+				// счёт двигают загрузка Excel и год в дате отчёта — перечитываем вместе с пробами
+				await this.loadCounter();
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.loadError = 'Не удалось открыть загрузку: ' + e.message;
+			}
+		},
+		retryLoad() {
+			this.loadSamples();
+		},
+		// «Обновить данные» после конфликта: значения с сервера без перезагрузки страницы
+		async reloadData() {
+			try {
+				const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+				this.applySettings(settings);
+				this.applyUploads(uploads);
+				this.archive = { id: null, common: {}, rev: 0, saved: '' };
+				Object.assign(this.save, { conflict: '', error: '', state: 'idle' });
+				if (!this.selectedUpload) return this.uploadGone('Открытую загрузку удалили. Открыта последняя');
+				await this.loadSamples();
+				if (this.dirtyMarks.size) await this.flushSave();
+				this.say('Данные обновлены');
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.showToast('Не обновлено: ' + e.message);
+			}
 		},
 		async fetchSamples() {
 			const id = this.uploadId;
@@ -574,7 +635,6 @@ createApp({
 		},
 
 		scheduleSave() {
-			if (this.save.conflict) return;
 			if (this.save.state !== 'error') this.save.state = 'saving';
 			clearTimeout(this.save.timer);
 			this.save.timer = setTimeout(() => this.flushSave(), SAVE_DELAY_MS);
@@ -583,7 +643,6 @@ createApp({
 		async flushSave() {
 			clearTimeout(this.save.timer);
 			this.save.timer = null;
-			if (this.save.conflict) return;
 			if (this.save.pending) {
 				this.save.queued = true;
 				return this.save.pending;
@@ -594,9 +653,16 @@ createApp({
 			if (elementsJson !== this.saved.elements) Object.assign(body, { elements: JSON.parse(elementsJson), elementsRev: this.elementsRev });
 			const sent = new Map([...this.dirtyMarks].map((mark) => [mark, json(this.sampleFields[mark])]));
 			const uploadId = this.uploadId;
-			const archive = this.dirtyArchive ? this.archive : null, archiveJson = json(this.archive.common);
+			// разошедшаяся с другой вкладкой часть не отправляется до «Обновить данные», остальное — да
+			const conflict = this.save.conflict;
+			if (conflict === 'common' || conflict === 'elements') {
+				delete body.common;
+				delete body.elements;
+			}
+			const archive = this.dirtyArchive && conflict !== 'archiveCommon' && conflict !== 'current' ? this.archive : null;
+			const archiveJson = json(this.archive.common);
 			if (!body.common && !body.elements && !sent.size && !archive) {
-				if (this.save.state === 'saving') this.save.state = 'saved';
+				if (this.save.state === 'saving') this.save.state = this.save.conflict ? 'error' : 'saved';
 				return;
 			}
 			this.save.state = 'saving';
@@ -625,7 +691,8 @@ createApp({
 				.then(() => {
 					this.save.retry = 0;
 					this.sessionExpired = false;
-					if (!this.save.queued && !this.save.timer) {
+					if (this.save.conflict) this.save.state = 'error';
+					else if (!this.save.queued && !this.save.timer) {
 						this.save.state = 'saved';
 						this.say('Изменения сохранены');
 					}
@@ -633,7 +700,9 @@ createApp({
 				.catch((e) => {
 					this.save.state = 'error';
 					if (e instanceof ConflictError) {
-						this.save.conflict = true;
+						this.save.conflict = e.part || 'common';
+						this.save.error = e.message;
+					} else if (FINAL_STATUSES.includes(e.status)) {
 						this.save.error = e.message;
 					} else if (e instanceof AuthError) {
 						this.sessionExpired = true;
@@ -665,11 +734,15 @@ createApp({
 			}
 		},
 		// Сохраняет всё несохранённое прямо сейчас; false — если сохранить не удалось
+		// при конфликте разошедшаяся часть ждёт «Обновить данные» и не мешает PDF, выгрузке и переходам
 		async saveNow() {
-			for (let i = 0; i < 5 && (this.dirtySettings || this.dirtyArchive || this.dirtyMarks.size || this.save.timer || this.save.pending); i++) {
+			const pending = () => this.dirtyMarks.size || this.save.timer || this.save.pending
+				|| (this.dirtySettings && !this.settingsBlocked) || (this.dirtyArchive && !this.archiveBlocked);
+			for (let i = 0; i < 5 && pending(); i++) {
 				await this.flushSave();
-				if (this.save.state === 'error') return false;
+				if (this.save.state === 'error' && !this.save.conflict) return false;
 			}
+			if (this.save.conflict) return !pending();
 			return this.save.state !== 'error';
 		},
 
@@ -705,9 +778,23 @@ createApp({
 					this.pdf.error = 'Архив не собран: изменения не сохранились (' + this.save.error + ')';
 					return;
 				}
-				const res = await fetch(`${this.uploadBase}/zip?${this.settingsQuery}&v=${Date.now()}`);
+				const abort = new AbortController();
+				const timer = setTimeout(() => abort.abort(), LONG_TIMEOUT_MS);
+				const res = await fetch(`${this.uploadBase}/zip?${this.settingsQuery}&v=${Date.now()}`, { signal: abort.signal })
+					.catch(() => {
+						throw new Error(abort.signal.aborted ? 'сервер не отвечает' : 'нет связи с сервером');
+					})
+					.finally(() => clearTimeout(timer));
 				if (res.status === 401) throw new AuthError('сессия закончилась');
-				if (!res.ok) throw new Error(await res.text());
+				// сервер отвечает JSON { message } или текстом — показываем только сам текст
+				if (!res.ok) {
+					const text = await res.text();
+					let message = text;
+					try {
+						message = JSON.parse(text).message || text;
+					} catch (e) {}
+					throw new Error(message);
+				}
 				const link = Object.assign(document.createElement('a'), {
 					href: URL.createObjectURL(await res.blob()),
 					download: fileNameFrom(res, 'Отчеты.zip'),
@@ -864,7 +951,7 @@ createApp({
 					'Content-Type': XLSX_TYPE,
 					'X-File-Name': encodeURIComponent(file.name),
 					...(changed ? { 'X-First-Number': String(first) } : {}),
-				});
+				}, LONG_TIMEOUT_MS);
 				this.applyUploads(await api('GET', '/api/uploads'));
 				await this.selectUpload(data.upload.id);
 				// счёт ушёл за выданные номера: поле показывает его, а не введённое
@@ -992,7 +1079,7 @@ createApp({
 		},
 
 		async logout() {
-			await this.saveNow();
+			if (!(await this.saveNow()) && !confirm(`Правки не сохранены (${this.save.error}). Всё равно выйти?`)) return;
 			await api('POST', '/api/logout').catch(() => {});
 			location.replace('/login');
 		},
