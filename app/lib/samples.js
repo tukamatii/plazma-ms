@@ -122,7 +122,7 @@ const withEdits = (sample, edits, numbers, deleted = new Map()) => {
 	const defaults = defaultsOf(sample.mark, numbers);
 	const edit = edits.get(sample.mark) || {};
 	const fields = Object.fromEntries(EDIT_FIELDS.map((f) => [f, edit[f] ?? defaults[f]]));
-	return { ...sample, ...fields, include: !edit.skip, deleted: deleted.get(sample.row) === sample.mark };
+	return { ...sample, ...fields, include: edit.selected === true, deleted: deleted.get(sample.row) === sample.mark };
 };
 
 // Пробы с правками и итогом по статусам элементов
@@ -196,7 +196,7 @@ const sampleReport = (workbook, { common }, sample) => ({
 const toEdit = (input, numbers) => {
 	const mark = String(input.mark ?? '').trim();
 	const defaults = defaultsOf(mark, numbers);
-	const edit = { mark, skip: input.include === false };
+	const edit = { mark, selected: input.include === true };
 	for (const f of EDIT_FIELDS) {
 		const v = input[f] == null ? defaults[f] : String(input[f]);
 		edit[f] = v === defaults[f] ? null : v;

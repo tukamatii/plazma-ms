@@ -89,6 +89,6 @@ test('все имена из шаблона есть в компоненте', (
 test('ref и id, на которые ссылается app.js, есть в шаблоне', () => {
 	for (const ref of ['newName', 'tab-history', 'tab-upload', 'tab-elements']) assert.match(template, new RegExp(`ref="${ref}"`), ref);
 	for (const prefix of ['handle-', 'col-']) assert.ok(template.includes(`'${prefix}' + item._id`), prefix);
-	for (const prefix of ['del-', 'restore-', 'card-', 'comment-', 'compare-upload-', 'values-']) assert.ok(template.includes(`'${prefix}' + s.row`), prefix);
+	for (const prefix of ['del-', 'restore-', 'card-', 'comment-', 'compare-upload-', 'values-', 'open-', 'outside-', 'card-body-']) assert.ok(template.includes(`'${prefix}' + s.row`), prefix);
 	assert.match(template, /id="toggle-deleted"/);
 });

@@ -249,6 +249,18 @@ html { scroll-padding-top: 80px; }
 .card-line .field { flex: 1 1 220px; }
 .card-line .hint, .card-line .error { flex-basis: 100%; }
 .card-values { border-top: 1px solid var(--rule); padding-top: 8px; }
+/* свёрнутая карточка — одна строка; развёрнутая часть и перечень «вне нормы» — под ней */
+.sample-card { gap: 8px; padding: 8px 12px; }
+.card-number { color: var(--ink-2); font-size: var(--fs-s); white-space: nowrap; }
+.chip-btn { border: 0; cursor: pointer; font: inherit; font-size: var(--fs-s); }
+.chip-btn:hover { text-decoration: underline; }
+.chip-btn[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--warn); }
+.card-open { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.card-tools { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.card-outside { padding: 8px 12px; border-radius: 6px; background: var(--warn-soft); font-size: var(--fs-s); }
+.card-outside p { margin: 0 0 4px; }
+.card-outside ul { margin: 0; padding-left: 18px; }
+input[type="date"].input { min-width: 0; }
 .element-problems { display: grid; gap: 6px; padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); font-size: var(--fs-s); }
 .element-problems p, .element-problems ul { margin: 0; }
 .element-problems ul { padding-left: 18px; }

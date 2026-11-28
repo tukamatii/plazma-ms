@@ -137,6 +137,9 @@ createApp({
 		pdf: { busy: '', error: '' },
 		// карточки проб: раскрытые строки, их значения по строке Excel, открытая правка заключения или сравнения
 		openRows: new Set(),
+		// развёрнутые карточки и открытый перечень «вне нормы» — по строке Excel
+		cardOpen: new Set(),
+		outsideOpen: new Set(),
 		cardValues: {},
 		cardsKey: '',
 		editing: { row: null, part: '' },
@@ -358,6 +361,8 @@ createApp({
 				if (key !== this.cardsKey) {
 					this.cardsKey = key;
 					this.openRows = new Set();
+					this.cardOpen = new Set();
+					this.outsideOpen = new Set();
 					this.cardValues = {};
 					this.editing = { row: null, part: '' };
 				} else this.loadValuesOf(this.samples.filter((s) => this.openRows.has(s.row)));
@@ -560,7 +565,7 @@ createApp({
 				this.markDeleted(uploadId, sample, true);
 				// соседняя карточка из видимых под фильтром; нет её — поиск или «Показать удалённые»
 				const visible = this.visibleSamples, next = visible[Math.min(visibleIndex, visible.length - 1)];
-				nextTick(() => (document.getElementById(next ? 'del-' + next.row : 'sample-search') || document.getElementById('toggle-deleted'))?.focus());
+				nextTick(() => (document.getElementById(next ? 'open-' + next.row : 'sample-search') || document.getElementById('toggle-deleted'))?.focus());
 				this.showToast(`Проба ${label} удалена`, () => {
 					this.toast = null;
 					this.restoreSample(sample, uploadId);
@@ -576,7 +581,7 @@ createApp({
 				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/restore`, { mark: sample.mark });
 				this.setSampleCount(uploadId, sampleCount);
 				if (this.markDeleted(uploadId, sample, false)) {
-					nextTick(() => (document.getElementById('del-' + sample.row) || document.getElementById('toggle-deleted'))?.focus());
+					nextTick(() => (document.getElementById('open-' + sample.row) || document.getElementById('toggle-deleted'))?.focus());
 				}
 				this.say(`Проба ${label} возвращена`);
 			} catch (e) {
@@ -643,6 +648,29 @@ createApp({
 			this.filter.query = '';
 			this.filter.kind = 'all';
 			nextTick(() => document.getElementById('sample-search')?.focus());
+		},
+		// Chrome на компьютере открывает календарь только по значку — открываем по щелчку на всё поле
+		openPicker(e) {
+			if (e.target.readOnly || e.target.disabled) return;
+			try {
+				e.target.showPicker();
+			} catch (err) {}
+		},
+		// календарь браузера работает с гггг-мм-дд, в данных и отчёте — дд.мм.гггг
+		toIsoDate(v) {
+			const m = /^\s*(\d{2})\.(\d{2})\.(\d{4})\s*$/.exec(String(v ?? ''));
+			return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+		},
+		fromIsoDate(v) {
+			const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v ?? ''));
+			return m ? `${m[3]}.${m[2]}.${m[1]}` : '';
+		},
+		// на странице коротко, полный текст — в подсказке; PDF печатает полный
+		shortStatus(v) {
+			if (v.status === 'nodata') return 'нет данных';
+			if (v.status === 'invalid') return 'ошибка настроек';
+			if (v.status === 'below') return '< предела';
+			return v.statusText;
 		},
 		shownValue(v) {
 			return v.status === 'nodata' ? '—' : v.status === 'invalid' ? '' : v.display;
@@ -916,6 +944,14 @@ createApp({
 			this.editing = { row: null, part: '' };
 			nextTick(() => document.getElementById('card-' + row)?.closest('.sample-card')?.querySelector('.card-line .link-btn')?.focus());
 		},
+		toggleCard(sample) {
+			if (this.cardOpen.has(sample.row)) this.cardOpen.delete(sample.row);
+			else this.cardOpen.add(sample.row);
+		},
+		toggleOutside(sample) {
+			if (this.outsideOpen.has(sample.row)) this.outsideOpen.delete(sample.row);
+			else this.outsideOpen.add(sample.row);
+		},
 		async toggleValues(sample) {
 			if (this.openRows.has(sample.row)) {
 				this.openRows.delete(sample.row);
@@ -926,12 +962,14 @@ createApp({
 		},
 		async expandAll() {
 			const list = this.visibleSamples.filter((s) => !this.openRows.has(s.row));
+			for (const s of this.visibleSamples) this.cardOpen.add(s.row);
 			for (const s of list) this.openRows.add(s.row);
 			await this.loadValuesOf(list);
 			this.say('Раскрыты значения проб: ' + this.visibleSamples.length);
 		},
 		collapseAll() {
 			this.openRows = new Set();
+			this.cardOpen = new Set();
 		},
 		// Значения проб с сервера, не больше трёх запросов разом: «Раскрыть все» на 200 проб не забивает сервер
 		async loadValuesOf(samples) {

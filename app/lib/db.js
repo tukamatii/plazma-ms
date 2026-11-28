@@ -5,7 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits', 'kind', 'optional'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
 // у архива правятся только поля шапки отчёта; поиск проб снимка остаётся как был
@@ -79,6 +79,7 @@ const SCHEMA = `
 		compareUpload TEXT,
 		compareMark TEXT,
 		skip INTEGER NOT NULL DEFAULT 0,
+		selected INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (upload_id, mark)
 	);
 	${DELETED_SAMPLES}
@@ -97,6 +98,9 @@ const upgradeSql = (db) => {
 		tables.has('deleted_samples') ? '' : DELETED_SAMPLES,
 		tables.has('sample_numbers') ? '' : NUMBERS_TABLE,
 		...['comment', 'compareUpload', 'compareMark'].map((c) => (editColumns.has(c) ? '' : `ALTER TABLE sample_edits ADD COLUMN ${c} TEXT;`)),
+		// схема 5: проба в выгрузке только по явной отметке; прежний skip («снята») больше не читается,
+		// поэтому после перехода все пробы не отмечены — так решил владелец
+		editColumns.has('selected') ? '' : 'ALTER TABLE sample_edits ADD COLUMN selected INTEGER NOT NULL DEFAULT 0;',
 	].join('');
 };
 
@@ -345,9 +349,11 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		if (previous) {
 			const { elements, common } = getSettings();
 			db.prepare('UPDATE uploads SET snapshot = ? WHERE id = ?').run(JSON.stringify({ elements, common }), previous);
-			db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')}, skip)
-				SELECT ?, mark, ${EDIT_FIELDS.join(', ')}, skip FROM sample_edits
-				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
+			// отметка для выгрузки — только в своей загрузке, в следующую не переходит
+			db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')})
+				SELECT ?, mark, ${EDIT_FIELDS.join(', ')} FROM sample_edits
+				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))
+					AND (${EDIT_FIELDS.map((f) => `${f} IS NOT NULL`).join(' OR ')})`).run(id, previous, JSON.stringify(marks));
 			db.prepare(`INSERT INTO sample_numbers (upload_id, mark, number)
 				SELECT ?, mark, number FROM sample_numbers
 				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
@@ -395,22 +401,22 @@ const openStore = ({ dataDir, defaultsDir }) => {
 	const getEdits = (uploadId) => {
 		const edits = new Map();
 		for (const row of db.prepare('SELECT * FROM sample_edits WHERE upload_id = ?').all(uploadId)) {
-			edits.set(row.mark, { ...Object.fromEntries(EDIT_FIELDS.map((f) => [f, row[f]])), skip: row.skip === 1 });
+			edits.set(row.mark, { ...Object.fromEntries(EDIT_FIELDS.map((f) => [f, row[f]])), selected: row.selected === 1 });
 		}
 		return edits;
 	};
 
-	// edit: { mark, number, zakaz4ik, dateOtb, obem, comment, compareUpload, compareMark, skip };
+	// edit: { mark, number, zakaz4ik, dateOtb, obem, comment, compareUpload, compareMark, selected };
 	// null в поле — значение по умолчанию. Правка без отличий от умолчаний удаляется, чтобы не копилась
 	const saveEdits = (uploadId, edits) => transaction(() => {
-		const upsert = db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')}, skip)
+		const upsert = db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')}, selected)
 			VALUES (?, ?, ${EDIT_FIELDS.map(() => '?').join(', ')}, ?)
-			ON CONFLICT (upload_id, mark) DO UPDATE SET ${EDIT_FIELDS.map((f) => `${f} = excluded.${f}`).join(', ')}, skip = excluded.skip`);
+			ON CONFLICT (upload_id, mark) DO UPDATE SET ${EDIT_FIELDS.map((f) => `${f} = excluded.${f}`).join(', ')}, selected = excluded.selected`);
 		const remove = db.prepare('DELETE FROM sample_edits WHERE upload_id = ? AND mark = ?');
 		for (const edit of edits) {
 			const values = EDIT_FIELDS.map((f) => (edit[f] == null ? null : text(edit[f], f === 'comment' ? MAX_COMMENT : MAX_TEXT)));
-			if (values.every((v) => v === null) && !edit.skip) remove.run(uploadId, edit.mark);
-			else upsert.run(uploadId, edit.mark, ...values, edit.skip ? 1 : 0);
+			if (values.every((v) => v === null) && !edit.selected) remove.run(uploadId, edit.mark);
+			else upsert.run(uploadId, edit.mark, ...values, edit.selected ? 1 : 0);
 		}
 	});
 
