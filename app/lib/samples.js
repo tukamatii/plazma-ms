@@ -17,17 +17,19 @@ const MARK = /^(.*?)(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$/s;
 const pad2 = (s) => s.padStart(2, '0');
 const formatDate = (d) => `${pad2(String(d.getUTCDate()))}.${pad2(String(d.getUTCMonth() + 1))}.${d.getUTCFullYear()}`;
 
-// «1М23.11.2026 Семенов 9981» → номер «1М23.11.2026», дата отбора «23.11.2026», заказчик «Семенов 9981»
+// «1М23.11.2026 Семенов 9981» → дата отбора «23.11.2026», заказчик «Семенов 9981»
 const parseMark = (mark) => {
 	const m = MARK.exec(mark);
-	if (!m) return { number: mark, zakaz4ik: '', dateOtb: '', obem: '' };
-	return {
-		number: `${m[1]}${m[2]}.${m[3]}.${m[4]}`.trim(),
-		zakaz4ik: m[5].trim(),
-		dateOtb: `${pad2(m[2])}.${pad2(m[3])}.${m[4]}`,
-		obem: '',
-	};
+	if (!m) return { zakaz4ik: '', dateOtb: '', obem: '' };
+	return { zakaz4ik: m[5].trim(), dateOtb: `${pad2(m[2])}.${pad2(m[3])}.${m[4]}`, obem: '' };
 };
+
+// Значения пробы по умолчанию: из маркировки и номер отчёта «240-26», выданный при загрузке
+const defaultsOf = (mark, numbers) => ({ number: numbers.get(mark) ?? '', ...parseMark(mark) });
+
+// Год номера отчёта — из даты отчёта «28.11.2026», без неё — текущий год по Москве
+const reportYear = (common, now = new Date()) => Number(/(\d{4})\s*$/.exec(String(common.date ?? ''))?.[1])
+	|| Number(now.toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).slice(0, 4));
 
 const templateRowOf = (common) => (/^\s*\d+\s*$/.test(String(common.markRow ?? '')) ? Number(common.markRow) : 0);
 
@@ -104,21 +106,21 @@ const countStatuses = (results) => {
 	return counts;
 };
 
-const withEdits = (sample, edits) => {
-	const defaults = parseMark(sample.mark);
+const withEdits = (sample, edits, numbers) => {
+	const defaults = defaultsOf(sample.mark, numbers);
 	const edit = edits.get(sample.mark) || {};
 	const fields = Object.fromEntries(EDIT_FIELDS.map((f) => [f, edit[f] ?? defaults[f]]));
 	return { ...sample, ...fields, include: !edit.skip };
 };
 
 // Пробы с правками и итогом по статусам элементов
-const buildSamples = (workbook, { elements, common }, edits) => {
+const buildSamples = (workbook, { elements, common }, edits, numbers) => {
 	const { samples, warning } = findSamples(workbook, common);
 	return {
 		warning,
 		samples: samples.map((sample) => {
 			const read = cellReader(workbook, common, sample.row);
-			return { ...withEdits(sample, edits), counts: countStatuses(elements.map((dia) => computeDia(dia, read))) };
+			return { ...withEdits(sample, edits, numbers), counts: countStatuses(elements.map((dia) => computeDia(dia, read))) };
 		}),
 	};
 };
@@ -140,9 +142,9 @@ const sampleReport = (workbook, { common }, sample) => ({
 });
 
 // Ввод страницы → правка для хранилища: поле, равное значению по умолчанию, хранится как null
-const toEdit = (input) => {
+const toEdit = (input, numbers) => {
 	const mark = String(input.mark ?? '').trim();
-	const defaults = parseMark(mark);
+	const defaults = defaultsOf(mark, numbers);
 	const edit = { mark, skip: input.include === false };
 	for (const f of EDIT_FIELDS) {
 		const v = input[f] == null ? defaults[f] : String(input[f]);
@@ -151,4 +153,4 @@ const toEdit = (input) => {
 	return edit;
 };
 
-module.exports = { MAX_SAMPLES, parseMark, findSamples, findSample, cellReader, buildSamples, withEdits, sampleValues, sampleReport, toEdit };
+module.exports = { MAX_SAMPLES, parseMark, reportYear, findSamples, findSample, cellReader, buildSamples, withEdits, sampleValues, sampleReport, toEdit };

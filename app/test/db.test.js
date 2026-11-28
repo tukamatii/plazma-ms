@@ -133,6 +133,52 @@ test('пустое сохранение ничего не меняет, прав
 	assert.equal(store.deleteUpload(999), false);
 });
 
+test('номера отчётов: по порядку проб, закреплены за маркировкой, свой счёт на год', (t) => {
+	const store = open(t);
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2', 'M1'], year: 2026 });
+	assert.deepEqual([...store.getNumbers(a.id)], [['M1', '001-26'], ['M2', '002-26']]);
+	store.assignNumbers(a.id, ['M1', 'M2'], 2026);
+	assert.equal(store.getNumbers(a.id).size, 2);
+
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M2', 'M3'], year: 2026 });
+	assert.deepEqual([...store.getNumbers(b.id)], [['M2', '002-26'], ['M3', '003-26']]);
+	const c = store.addUpload({ name: 'c.xlsx', xlsx: fixture, marks: ['M4'], year: 2027 });
+	assert.deepEqual([...store.getNumbers(c.id)], [['M4', '001-27']]);
+	store.assignNumbers(c.id, ['M5'], 2026);
+	assert.equal(store.getNumbers(c.id).get('M5'), '004-26');
+
+	store.deleteUpload(a.id);
+	assert.equal(store.db.prepare('SELECT count(*) AS n FROM sample_numbers WHERE upload_id = ?').get(a.id).n, 0);
+
+	store.setCounter(2026, 3);
+	assert.deepEqual(store.getCounter(), { 2026: 3, 2027: 2 });
+	const d = store.addUpload({ name: 'd.xlsx', xlsx: fixture, marks: ['M6'], year: 2026 });
+	assert.equal(store.getNumbers(d.id).get('M6'), '003-26');
+});
+
+test('база 2.1.0 дополняется номерами, счёт продолжает номер из rep.json', (t) => {
+	const dataDir = tempDir(t);
+	const old = openStore({ dataDir, defaultsDir });
+	const { id } = old.addUpload({ name: 'a.xlsx', xlsx: fixture });
+	old.db.exec("DROP TABLE sample_numbers; DELETE FROM settings WHERE key = 'counter'; PRAGMA user_version = 1;");
+	old.close();
+	writeLegacy(dataDir, { 'rep.json': JSON.stringify({ number: ' 239-26 ' }) });
+
+	const store = open(t, dataDir);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 2);
+	store.assignNumbers(id, ['M1', 'M2'], 2026);
+	assert.deepEqual([...store.getNumbers(id).values()], ['240-26', '241-26']);
+});
+
+test('битый rep.json — счёт с 001', (t) => {
+	const dataDir = tempDir(t);
+	open(t, dataDir).db.exec("DELETE FROM settings WHERE key = 'counter'");
+	writeLegacy(dataDir, { 'rep.json': '{' });
+	const store = open(t, dataDir);
+	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1'], year: 2026 });
+	assert.equal(store.getNumbers(id).get('M1'), '001-26');
+});
+
 test('база неизвестной версии схемы — ошибка при открытии', (t) => {
 	const dataDir = tempDir(t);
 	open(t, dataDir).db.exec('PRAGMA user_version = 99');
@@ -148,7 +194,7 @@ test('миграция 2.0.0: элементы, общие поля, Excel; по
 	const dia = JSON.parse(fs.readFileSync(path.join(defaultsDir, 'dia.json'), 'utf8')).slice(0, 5);
 	writeLegacy(dataDir, {
 		'dia.json': JSON.stringify(dia),
-		'rep.json': JSON.stringify({ number: '7', date: '01.11.2026', pribor: 'ICP', markPage: 'Results', markCol: 'A', markRow: '4' }),
+		'rep.json': JSON.stringify({ number: '239-26', date: '01.11.2026', pribor: 'ICP', markPage: 'Results', markCol: 'A', markRow: '4' }),
 		'upload.xlsx': fixture,
 		'upload.json': JSON.stringify({ name: 'Ноябрь.xlsx', uploadedAt: '2026-11-01T10:00:00.000Z' }),
 	});
@@ -163,6 +209,9 @@ test('миграция 2.0.0: элементы, общие поля, Excel; по
 	store = openStore({ dataDir, defaultsDir });
 	t.after(() => store.close());
 	assert.equal(store.listUploads().length, 1);
+	const { id } = store.listUploads()[0];
+	store.assignNumbers(id, ['M1'], 2026);
+	assert.equal(store.getNumbers(id).get('M1'), '240-26');
 	assert.ok(fs.existsSync(path.join(dataDir, 'dia.json')));
 	assert.ok(!fs.existsSync(path.join(dataDir, 'plazma.db.tmp')));
 });
