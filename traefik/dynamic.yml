@@ -36,7 +36,8 @@ http:
         amount: 10
     plazma-body:
       buffering:
-        maxRequestBodyBytes: 20971520
+        maxRequestBodyBytes: 6291456
+        memRequestBodyBytes: 6291456
     plazma-headers:
       headers:
         stsSeconds: 31536000
@@ -49,3 +50,11 @@ tls:
     default:
       minVersion: "VersionTLS12"
       sniStrict: true
+      # TLS 1.2 только AEAD-шифры (без CBC-SHA1); TLS 1.3 настраивается Go сам
+      cipherSuites:
+        - "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+        - "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+        - "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+        - "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+        - "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"
+        - "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"

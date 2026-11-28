@@ -1,0 +1,9 @@
+# /etc/systemd/system/plazma-autoheal.service
+[Unit]
+Description=Restart unhealthy plazma containers
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/plazma-autoheal

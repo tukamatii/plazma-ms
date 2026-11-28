@@ -1,0 +1,10 @@
+# /etc/systemd/system/plazma-autoheal.timer
+[Unit]
+Description=Check plazma container health every minute
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
