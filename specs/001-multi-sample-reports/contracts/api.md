@@ -7,8 +7,8 @@
 `/api/login`, `/api/logout`, `/healthz` — без изменений по форме; `/healthz` проверяет
 `SELECT 1` в базе и запись в `data/`.
 
-С 2.2.0-rc.2 `/api/logout` выходит только на этом устройстве, «выйти везде» —
-`POST /api/logout-all`: [005 api.md](../../005-device-logout/contracts/api.md).
+С 2.2.0-rc.4 `/api/logout` выходит только на этом устройстве:
+[005 api.md](../../005-device-logout/contracts/api.md).
 
 Удаляются: `GET /api/state`, `PUT /api/settings` (старая форма), `PUT /api/excel`,
 `GET /api/pdf`.

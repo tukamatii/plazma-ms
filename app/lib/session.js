@@ -1,7 +1,7 @@
 // Сессия без хранилища: cookie = base64url(JSON {u, iat, exp}) + "." + HMAC.
 // Ключ подписи включает пароль, поэтому смена пароля завершает все сессии.
-// В файле два способа отзыва: notBefore («выйти везде») отклоняет все токены, выданные раньше;
-// revoked («выйти») — подписи отдельных токенов до их истечения, потом запись уже не нужна.
+// «Выйти» отзывает один токен: его подпись лежит в revoked файла до истечения, потом запись не нужна.
+// notBefore в том же файле — от «выйти везде» до 2.2.0-rc.2: токены, выданные раньше, остаются отозванными.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -67,10 +67,6 @@ const createSessions = ({ user, password, secret, secure = true, revokeFile }) =
 			const session = fromCookie(req);
 			if (!session) return;
 			revoked.set(session.sig, session.exp);
-			save();
-		},
-		revokeAll: () => {
-			notBefore = Date.now();
 			save();
 		},
 	};
