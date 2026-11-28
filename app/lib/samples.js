@@ -2,7 +2,7 @@
 // Элементы настроены на строку-шаблон; для пробы из строки N читается строка N, а формулы,
 // ссылающиеся на шаблон (солёность, фосфат), считаются заново так, будто проба стоит на его месте.
 
-const { getCell, plainValue, cellValue, computeDia, isSection, hiddenWhenEmpty } = require('./report');
+const { getCell, plainValue, cellValue, computeDia, isSection } = require('./report');
 const { evaluate, FormulaError } = require('./formula');
 
 const MAX_SAMPLES = 200;
@@ -103,15 +103,14 @@ const cellReader = (workbook, common, sampleRow) => {
 	};
 };
 
-// hidden — необязательные элементы без данных: в «нет данных» итога они не попадают
 // Итог пробы и перечень показателей вне нормы для её карточки — тем же расчётом, что PDF
 const countStatuses = (elements, read) => {
-	const counts = { ok: 0, high: 0, low: 0, below: 0, nodata: 0, invalid: 0, hidden: 0 };
+	const counts = { ok: 0, high: 0, low: 0, below: 0, nodata: 0, invalid: 0 };
 	const outside = [];
 	for (const dia of elements) {
 		if (isSection(dia)) continue;
 		const calc = computeDia(dia, read);
-		counts[hiddenWhenEmpty(dia, calc) ? 'hidden' : calc.status]++;
+		counts[calc.status]++;
 		if (calc.status === 'high' || calc.status === 'low') outside.push({ name: dia.name, display: calc.display, unit: dia.unit ?? '', status: calc.status });
 	}
 	return { counts, outside };

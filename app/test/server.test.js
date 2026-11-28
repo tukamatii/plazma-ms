@@ -67,7 +67,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 
 	test('настройки: частичное сохранение, конфликт, неверный формат', async () => {
 		const { body: settings } = await s.json('GET', '/api/settings');
-		assert.equal(settings.elements.length, 63);
+		assert.equal(settings.elements.length, 60);
 		assert.match(settings.headerDefaults.header, /^ООО «Плазма-МС»\n/);
 		assert.equal(settings.headerDefaults.title, 'Результаты анализа воды морского аквариума');
 		const saved = await s.json('PUT', '/api/settings', { body: { common: { ...settings.common, pribor: 'ICP-MS' }, commonRev: settings.commonRev } });
@@ -113,7 +113,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(body.samples.length, 33);
 		assert.equal(body.settingsMode, 'live');
 		assert.equal(body.warning, null);
-		assert.deepEqual([body.labels['Results!E'], body.labels['Results!BN']], ['Na', '']);
+		assert.equal(body.labels['Results!E'], 'Na');
 		assert.deepEqual(res.body.labelChanges, []);
 		assert.deepEqual(body.samples[0], {
 			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: false, deleted: false,
@@ -397,7 +397,7 @@ describe('сервер: запуск, перенос данных, автооч�
 		try {
 			await s.login();
 			const settings = (await s.json('GET', '/api/settings')).body;
-			assert.deepEqual([settings.elements.length, settings.common.pribor], [13, 'Agilent']);
+			assert.deepEqual([settings.elements.length, settings.common.pribor], [10, 'Agilent']);
 			const uploads = (await s.json('GET', '/api/uploads')).body.uploads;
 			assert.deepEqual(uploads.map((u) => [u.name, u.uploadedAt]), [['Старый.xlsx', '2026-11-20T10:00:00.000Z']]);
 			const { samples } = (await s.json('GET', `/api/uploads/${uploads[0].id}/samples`)).body;

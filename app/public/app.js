@@ -1079,7 +1079,7 @@ createApp({
 			this.arrDiagram.push(withId({
 				// столбец и максимум пустые: до настройки элемент — «ошибка настроек», а не чужие числа из B4
 				name, page: last.page || 'Results', col: '', row: last.row || '4', factor: '1',
-				unit: last.unit || 'мг/л', min: '0', max: '', ocean: '', digits: '', kind: '', optional: '',
+				unit: last.unit || 'мг/л', min: '0', max: '', ocean: '', digits: '', kind: '',
 			}));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
@@ -1089,7 +1089,7 @@ createApp({
 		addSection() {
 			const name = this.newName.trim();
 			if (!name) return;
-			this.arrDiagram.push(withId({ name, page: '', col: '', row: '', factor: '', unit: '', min: '', max: '', ocean: '', digits: '', kind: 'section', optional: '' }));
+			this.arrDiagram.push(withId({ name, page: '', col: '', row: '', factor: '', unit: '', min: '', max: '', ocean: '', digits: '', kind: 'section' }));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
 			nextTick(() => document.getElementById('handle-' + id)?.focus());
