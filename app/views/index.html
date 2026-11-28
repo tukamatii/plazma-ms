@@ -77,7 +77,7 @@
 					<div class="upload-head">
 						<div>
 							<h2 id="upload-title" tabindex="-1">{{ selectedUpload.name }}</h2>
-							<p class="hint">{{ selectedUpload.current ? 'Текущая загрузка' : 'Архив' }}, {{ formatTime(selectedUpload.uploadedAt) }}</p>
+							<p class="hint">{{ selectedUpload.current ? 'Текущая загрузка' : 'Прошлая загрузка' }}, {{ formatTime(selectedUpload.uploadedAt) }}</p>
 						</div>
 						<button v-if="isArchive" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить загрузку</button>
 					</div>
@@ -144,7 +144,7 @@
 					<div class="archive" v-else role="group" aria-labelledby="archive-title">
 						<p id="archive-title">Пороги и общие поля для отчётов:</p>
 						<div class="seg">
-							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot', $event)"> на момент загрузки</label>
+							<label><input type="radio" name="settings-mode" value="snapshot" :checked="settingsMode === 'snapshot'" @change="setSettingsMode('snapshot', $event)"> как в отчётах этой загрузки</label>
 							<label><input type="radio" name="settings-mode" value="current" :checked="settingsMode === 'current'" @change="setSettingsMode('current', $event)"> текущие</label>
 						</div>
 						<div class="report-grid common-grid" v-if="archiveView" role="group" aria-label="Общие данные отчётов этой загрузки">
@@ -162,7 +162,7 @@
 							</div>
 							<label class="field"><span>Прибор</span><input class="input" id="arch-device" :value="archiveView.pribor" @input="archive.common.pribor = $event.target.value" :readonly="settingsMode === 'current'"></label>
 						</div>
-						<p class="hint" v-if="settingsMode === 'current'">Это текущие общие поля, только для просмотра. Чтобы поправить даты и прибор только этой загрузки, выберите «на момент загрузки»</p>
+						<p class="hint" v-if="settingsMode === 'current'">Это текущие общие поля, только для просмотра. Чтобы поправить даты и прибор только этой загрузки, выберите «как в отчётах этой загрузки»</p>
 					</div>
 
 					<p class="warning" v-if="warningText" role="alert">{{ warningText }}</p>
@@ -173,7 +173,7 @@
 							{{ pdf.busy === 'all' ? 'Собираю PDF…' : 'Все в один PDF (' + includedCount + ')' }}
 						</button>
 						<button class="btn" type="button" :disabled="!includedCount" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="downloadZip">
-							{{ pdf.busy === 'zip' ? 'Собираю архив…' : 'Скачать ZIP (' + includedCount + ')' }}
+							{{ pdf.busy === 'zip' ? 'Собираю ZIP…' : 'Скачать ZIP (' + includedCount + ')' }}
 						</button>
 						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для выгрузки' }}</span>
 					</div>
@@ -367,7 +367,7 @@
 				<h2 id="elements-title">Элементы и пороги <span class="count">{{ elementCount }}</span></h2>
 				<p class="hint">Общие для всех проб. Порядок строк — порядок в отчёте. Тяните строку за значок ⋮⋮ или встаньте на него клавишей Tab и нажимайте Alt+↑/↓.
 					Серым под ячейкой — подпись столбца в загруженном Excel. Пустой «Мин» — только верхний предел.
-					Правки сразу меняют отчёты текущей загрузки и архивов, открытых в режиме «текущие».</p>
+					Правки сразу меняют отчёты текущей загрузки и прошлых загрузок, открытых в режиме «текущие».</p>
 				<div class="register-tools">
 					<button class="btn" type="button" @click="exportElements">Скачать пороги (JSON)</button>
 					<label class="btn file-btn">Загрузить из JSON
