@@ -21,6 +21,20 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .topbar .btn-ghost:hover { color: var(--bar-ink); border-color: color-mix(in srgb, var(--bar-ink) 30%, transparent); }
 .topbar :focus-visible { outline-color: var(--amber); }
 
+/* Переключатель анализов под «ПЛАЗМА-МС»: <details>, список из lib/apps.js */
+.apps { position: relative; }
+.apps summary { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; list-style: none; cursor: pointer; color: var(--bar-ink-2); font-size: var(--fs-s); border-radius: 4px; }
+.apps summary::-webkit-details-marker { display: none; }
+.apps summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.apps[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+.apps summary:hover, .apps[open] summary { color: var(--bar-ink); }
+.apps-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 6; min-width: 220px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: var(--shadow-float); }
+.apps-menu a { display: block; padding: 8px 10px; border-radius: 4px; color: var(--ink); text-decoration: none; font-size: var(--fs-m); }
+.apps-menu a:hover { background: var(--sunken); }
+.apps-menu a[aria-current="page"] { font-weight: 600; box-shadow: inset 3px 0 var(--amber); }
+.apps-menu :focus-visible { outline-color: var(--focus); }
+.apps-all { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
+
 .page { display: grid; gap: 28px; padding-block: 28px 64px; }
 
 /* Разделы вкладки «Новая загрузка» */

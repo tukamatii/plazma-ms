@@ -40,10 +40,10 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 test('сохранение: упавшее перечитывание после сохранения не оставляет «Не сохранено»', async () => {
 	let uploadsFail = 1;
 	const { app } = page((m, url) => {
-		if (m === 'PUT' && url === '/api/settings') return { json: { commonRev: 2, elementsRev: 1 } };
-		if (m === 'GET' && url === '/api/uploads') return uploadsFail-- > 0 ? { status: 502 } : { json: { uploads: [{ id: 1, current: true }], keepDays: 1, keepMb: 1 } };
-		if (url.startsWith('/api/uploads/1/samples')) return { json: { upload: { sampleCount: 0 }, samples: [] } };
-		if (url === '/api/counter') return { json: { year: 2026, next: 1 } };
+		if (m === 'PUT' && url === 'api/settings') return { json: { commonRev: 2, elementsRev: 1 } };
+		if (m === 'GET' && url === 'api/uploads') return uploadsFail-- > 0 ? { status: 502 } : { json: { uploads: [{ id: 1, current: true }], keepDays: 1, keepMb: 1 } };
+		if (url.startsWith('api/uploads/1/samples')) return { json: { upload: { sampleCount: 0 }, samples: [] } };
+		if (url === 'api/counter') return { json: { year: 2026, next: 1 } };
 		return { json: {} };
 	});
 	Object.assign(app, { uploads: [{ id: 1, current: true }], uploadId: 1, sampleData: { samples: [] }, common: { markCol: 'B' }, saved: { common: '{"markCol":"A"}', elements: '[]' } });
@@ -69,7 +69,7 @@ test('сохранение: «Отметить все» не отправляе�
 
 test('сохранение: конфликт общих полей не задерживает правки проб, повтора нет', async () => {
 	const { app, calls } = page((m, url) => {
-		if (m === 'PUT' && url === '/api/settings') return { status: 409, json: { message: 'Общие поля изменили', conflict: 'common' } };
+		if (m === 'PUT' && url === 'api/settings') return { status: 409, json: { message: 'Общие поля изменили', conflict: 'common' } };
 		if (m === 'PATCH') return { status: 204 };
 		return { json: {} };
 	});
@@ -87,10 +87,10 @@ test('сохранение: конфликт общих полей не заде
 
 test('сохранение: конфликт полей прошлой загрузки не переходит на другую загрузку', async () => {
 	const { app, calls } = page((m, url) => {
-		if (m === 'PUT' && url === '/api/uploads/2/common') return { status: 409, json: { message: 'изменили', conflict: 'archiveCommon' } };
-		if (m === 'PUT' && url === '/api/uploads/3/common') return { json: { rev: 8 } };
-		if (url.startsWith('/api/uploads/3/samples')) return { json: { upload: { sampleCount: 0 }, samples: [], snapshotCommon: { date: '01.10.2026' }, snapshotRev: 7 } };
-		if (url === '/api/counter') return { json: { year: 2026, next: 10 } };
+		if (m === 'PUT' && url === 'api/uploads/2/common') return { status: 409, json: { message: 'изменили', conflict: 'archiveCommon' } };
+		if (m === 'PUT' && url === 'api/uploads/3/common') return { json: { rev: 8 } };
+		if (url.startsWith('api/uploads/3/samples')) return { json: { upload: { sampleCount: 0 }, samples: [], snapshotCommon: { date: '01.10.2026' }, snapshotRev: 7 } };
+		if (url === 'api/counter') return { json: { year: 2026, next: 10 } };
 		return { json: {} };
 	});
 	Object.assign(app, { uploads: [{ id: 1, current: true }, { id: 2 }, { id: 3 }], uploadId: 2, sampleData: { samples: [] } });
@@ -102,7 +102,7 @@ test('сохранение: конфликт полей прошлой загр�
 	assert.equal(app.save.conflict, '');
 	app.archive.common.date = '02.10.2026';
 	assert.equal(await app.saveNow(), true);
-	assert.ok(calls.some((c) => c.url === '/api/uploads/3/common'));
+	assert.ok(calls.some((c) => c.url === 'api/uploads/3/common'));
 });
 
 test('ответ 400 не повторяется, 502 — повторяется', async () => {

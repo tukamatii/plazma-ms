@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Анализы · ПЛАЗМА-МС</title>
+	<link rel="icon" href="/sea/assets/logo.png">
+	<link rel="stylesheet" href="/sea/assets/app.css">
+	<style>
+		body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding-block: 32px; }
+		.start { width: 100%; max-width: 480px; display: grid; gap: 24px; }
+		.brand { display: flex; align-items: center; gap: 14px; }
+		.brand img { width: 40px; height: auto; }
+		.brand h1 { font-size: var(--fs-xl); line-height: 1.2; }
+		.brand p { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-s); }
+		.app-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+		.app-link { display: grid; gap: 4px; padding: 20px 24px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; color: var(--ink); text-decoration: none; }
+		.app-link:hover { border-color: var(--amber); box-shadow: inset 3px 0 var(--amber); }
+		.app-link strong { font-size: var(--fs-l); font-weight: 600; }
+		.app-link span { color: var(--ink-2); font-size: var(--fs-s); }
+	</style>
+</head>
+<body>
+	<main class="start wrap">
+		<div class="brand">
+			<img src="/sea/assets/logo.png" alt="" width="50" height="67">
+			<div>
+				<h1>ПЛАЗМА-МС</h1>
+				<p>Выберите анализ</p>
+			</div>
+		</div>
+		<ul class="app-list" aria-label="Анализы">
+			<!-- apps -->
+		</ul>
+	</main>
+</body>
+</html>

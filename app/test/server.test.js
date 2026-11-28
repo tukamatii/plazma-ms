@@ -19,11 +19,11 @@ describe('сервер: вход, защита, настройки, пробы, 
 		fs.rmSync(s.dataDir, { recursive: true, force: true });
 	});
 
-	test('без входа: страница уводит на /login, API отвечает 401', async () => {
-		assert.equal((await s.request('GET', '/healthz')).status, 200);
+	test('без входа: страница уводит на /sea/login, API отвечает 401', async () => {
+		assert.equal((await s.request('GET', '/healthz', { root: true })).status, 200);
 		const page = await s.request('GET', '/');
 		assert.equal(page.status, 302);
-		assert.equal(page.headers.get('location'), '/login');
+		assert.equal(page.headers.get('location'), '/sea/login');
 		assert.equal((await s.request('GET', '/login')).status, 200);
 		const api = await s.json('GET', '/api/settings');
 		assert.equal(api.status, 401);
@@ -32,7 +32,26 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const pdf = await s.request('GET', '/api/uploads/1/samples/7/pdf');
 		assert.equal(pdf.status, 401);
 		assert.match(pdf.headers.get('content-type'), /^text\/html/);
-		assert.match(await pdf.text(), /href="\/login"/);
+		assert.match(await pdf.text(), /href="\/sea\/login"/);
+	});
+
+	test('корень сайта: стартовая страница без входа, старые адреса ведут под /sea', async () => {
+		const start = await s.request('GET', '/', { root: true, auth: false });
+		assert.equal(start.status, 200);
+		const html = await start.text();
+		assert.match(html, /<a class="app-link" href="\/sea\/"><strong>Морская вода<\/strong>/);
+		assert.doesNotMatch(html, /<!-- apps -->/);
+		for (const [url, location] of [['/login', '/sea/login'], ['/sea', '/sea/']]) {
+			const res = await s.request('GET', url, { root: true });
+			assert.deepEqual([res.status, res.headers.get('location')], [302, location], url);
+		}
+		// вкладка, открытая до переезда, шлёт запросы по старым адресам: понятный ответ, вход там не проверяется
+		const old = await s.json('PUT', '/api/settings', { body: {}, root: true });
+		assert.deepEqual([old.status, old.body.message], [410, 'Приложение переехало. Обновите страницу']);
+		const oldLogin = await s.request('POST', '/api/login', { body: { user: USER, password: PASSWORD }, auth: false, root: true });
+		assert.deepEqual([oldLogin.status, oldLogin.headers.get('set-cookie')], [410, null]);
+		assert.equal((await s.request('GET', '/assets/app.js', { root: true })).status, 404);
+		assert.equal((await s.request('GET', '/assets/app.js')).status, 200);
 	});
 
 	test('неверный вход — 401 с задержкой; верный — cookie', async () => {
@@ -45,12 +64,21 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const ok = await s.login();
 		assert.equal(ok.status, 204);
 		assert.match(ok.headers.get('set-cookie'), /^plazma_session=.+HttpOnly; SameSite=Strict/);
-		assert.equal((await s.request('GET', '/')).status, 200);
+		// вход общий для сайта: cookie на весь домен, не только на /sea
+		assert.match(ok.headers.get('set-cookie'), /Path=\/(;|$)/);
+		const page = await s.request('GET', '/');
+		assert.equal(page.status, 200);
+		// переключатель анализов в шапке: текущий, список из lib/apps.js и стартовая страница
+		const html = await page.text();
+		assert.match(html, /<summary aria-label="Анализ: Морская вода\. Сменить">Морская вода<\/summary>/);
+		assert.match(html, /<a href="\/sea\/" aria-current="page">Морская вода<\/a>/);
+		assert.match(html, /<a href="\/">Все анализы<\/a>/);
+		assert.equal((await s.request('GET', '/login')).headers.get('location'), '/sea/');
 	});
 
-	test('строгая маршрутизация: /api/login/ и /API/login — не вход', async () => {
-		for (const url of ['/api/login/', '/API/login']) {
-			const res = await s.request('POST', url, { body: { user: USER, password: PASSWORD }, auth: false });
+	test('строгая маршрутизация: /sea/api/login/, /sea/API/login и /SEA/api/login — не вход', async () => {
+		for (const [url, root] of [['/api/login/'], ['/API/login'], ['/SEA/api/login', true], ['/sea/api/login/', true]]) {
+			const res = await s.request('POST', url, { body: { user: USER, password: PASSWORD }, auth: false, root });
 			assert.ok([401, 404].includes(res.status), `${url}: ${res.status}`);
 			assert.equal(res.headers.get('set-cookie'), null, url);
 			assert.doesNotMatch(await res.text(), /Неверный логин или пароль/, url);
@@ -313,7 +341,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(busy.status, 503);
 		assert.match(await busy.text(), /собираются другие отчёты/);
 		const started = Date.now();
-		assert.equal((await s.request('GET', '/healthz')).status, 200);
+		assert.equal((await s.request('GET', '/healthz', { root: true })).status, 200);
 		assert.ok(Date.now() - started < 1000, '/healthz не ждёт сборку');
 		assert.equal((await zip).status, 200);
 	});

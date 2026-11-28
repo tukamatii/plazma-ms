@@ -49,9 +49,14 @@ test('fail2ban считает только неудачные попытки в�
 	const line = (method, path, status) => JSON.stringify({
 		ClientHost: '203.0.113.7', DownstreamStatus: status, RequestMethod: method, RequestPath: path, StartUTC: '2026-11-28T10:00:00.123456789Z',
 	});
-	for (const p of ['/api/login', '/api/login?x=1']) assert.equal(re.exec(line('POST', p, 401))?.groups.host, '203.0.113.7', p);
+	// /api/login — адрес до переезда под /sea, его шлёт прод на старой версии
+	for (const p of ['/sea/api/login', '/sea/api/login?x=1', '/api/login', '/api/login?x=1']) {
+		assert.equal(re.exec(line('POST', p, 401))?.groups.host, '203.0.113.7', p);
+	}
 	for (const [method, p, status] of [
-		['POST', '/api/uploads/1/samples/7/delete', 401], ['PUT', '/api/settings', 401], ['POST', '/api/logout', 401],
-		['POST', '/api/login', 204], ['GET', '/api/login', 401], ['POST', '/api/login/', 401], ['POST', '/api/loginx', 401],
+		['POST', '/sea/api/uploads/1/samples/7/delete', 401], ['PUT', '/sea/api/settings', 401], ['POST', '/sea/api/logout', 401],
+		['POST', '/sea/api/login', 204], ['GET', '/sea/api/login', 401], ['POST', '/sea/api/login/', 401], ['POST', '/sea/api/loginx', 401],
+		['POST', '/SEA/api/login', 401], ['POST', '/other/api/login', 401], ['POST', '/sea/sea/api/login', 401],
+		['POST', '/api/uploads/1/samples/7/delete', 401], ['POST', '/api/login', 204], ['POST', '/api/login/', 401],
 	]) assert.equal(re.test(line(method, p, status)), false, `${method} ${p} ${status}`);
 });
