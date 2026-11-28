@@ -7,6 +7,10 @@ const { evaluate, FormulaError } = require('./formula');
 
 const MAX_SAMPLES = 200;
 const MAX_FORMULA_DEPTH = 50;
+// Бюджет чтений ячеек на пробу: формулы, ссылающиеся друг на друга диапазонами, иначе считаются
+// экспоненциально долго. Это не FormulaError, поэтому IFERROR его не перехватит
+const MAX_CELL_READS = 50000;
+class BudgetExceeded extends Error {}
 const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
 const MARK = /^(.*?)(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$/s;
 
@@ -51,29 +55,42 @@ const findSamples = (workbook, common) => {
 };
 
 // Читатель ячеек пробы. Для самой строки-шаблона — значения, посчитанные Excel, как в 2.0.0.
-// Формулу, которую не посчитать (функция не поддерживается, ошибка Excel), читаем как null — «нет данных»
+// Формулу, которую не посчитать (функция не поддерживается, ошибка Excel, цикл, исчерпан бюджет),
+// читаем как null — «нет данных». Ошибка ячейки запоминается, второй раз её не считаем
 const cellReader = (workbook, common, sampleRow) => {
 	const templateRow = templateRowOf(common);
 	if (sampleRow === templateRow) return (page, col, row) => cellValue(workbook, page, col, row);
 
-	const cache = new Map();
+	const values = new Map(), errors = new Map(), inProgress = new Set();
+	let reads = 0;
 	const read = (page, col, row, depth) => {
+		reads++;
 		if (depth > MAX_FORMULA_DEPTH) throw new FormulaError('#REF!');
 		const actualRow = page === common.markPage && Number(row) === templateRow ? sampleRow : row;
 		const key = `${page}!${col}!${actualRow}`;
-		if (cache.has(key)) return cache.get(key);
+		if (values.has(key)) return values.get(key);
+		if (errors.has(key)) throw errors.get(key);
 		const cell = getCell(workbook, page, col, actualRow);
-		const value = cell && cell.formula
-			? evaluate(cell.formula, { sheet: page, getCell: (s, c, r) => read(s, c, r, depth + 1) })
-			: plainValue(cell && cell.value);
-		cache.set(key, value);
-		return value;
+		if (!cell || !cell.formula) return plainValue(cell && cell.value);
+		if (reads > MAX_CELL_READS) throw new BudgetExceeded();
+		if (inProgress.has(key)) throw new FormulaError('#REF!');
+		inProgress.add(key);
+		try {
+			const value = evaluate(cell.formula, { sheet: page, getCell: (s, c, r) => read(s, c, r, depth + 1) });
+			values.set(key, value);
+			return value;
+		} catch (e) {
+			if (e instanceof FormulaError) errors.set(key, e);
+			throw e;
+		} finally {
+			inProgress.delete(key);
+		}
 	};
 	return (page, col, row) => {
 		try {
 			return read(page, col, row, 0);
 		} catch (e) {
-			if (e instanceof FormulaError) return null;
+			if (e instanceof FormulaError || e instanceof BudgetExceeded) return null;
 			throw e;
 		}
 	};

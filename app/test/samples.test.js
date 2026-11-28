@@ -151,6 +151,50 @@ test('цикл формул — нет данных, а не зависание'
 	assert.equal(cellReader(workbook, common, 7)('Results', 'BK', '3'), null);
 });
 
+test('огромный диапазон в формуле — нет данных, пустые ячейки не создаются', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('BK3').value = { formula: 'SUM(E1:E1048576)+E4', result: 0 };
+		sheet.getCell('BL3').value = { formula: 'SUM(Z1:Z5000)+E4', result: 0 };
+		sheet.getCell('A7').value = 'проба';
+		sheet.getCell('E7').value = 5;
+	});
+	const sheet = workbook.getWorksheet('Results');
+	const rowsBefore = sheet.rowCount;
+	const read = cellReader(workbook, common, 7);
+	assert.equal(read('Results', 'BK', '3'), null);
+	assert.equal(read('Results', 'BL', '3'), 5);
+	assert.equal(sheet.rowCount, rowsBefore, 'чтение пустых ячеек не добавляет строки');
+});
+
+test('бюджет чтений: цепочка формул по большим диапазонам останавливается, IFERROR это не прячет', () => {
+	const workbook = tinyBook((sheet) => {
+		for (let k = 1; k <= 10; k++) sheet.getCell('C' + k).value = { formula: `SUM(D1:D9000)+C${k + 1}`, result: 0 };
+		sheet.getCell('BK3').value = { formula: 'IFERROR(C1, 0)', result: 0 };
+		sheet.getCell('A7').value = 'проба';
+		sheet.getCell('E7').value = 5;
+	});
+	const started = Date.now();
+	const read = cellReader(workbook, common, 7);
+	assert.equal(read('Results', 'BK', '3'), null);
+	assert.equal(read('Results', 'E', '4'), 5, 'обычные ячейки читаются и после исчерпания бюджета');
+	assert.ok(Date.now() - started < 2000);
+});
+
+test('ошибка и цикл считаются один раз, а не экспоненциально', () => {
+	const workbook = tinyBook((sheet) => {
+		for (let k = 1; k < 40; k++) sheet.getCell('C' + k).value = { formula: `IFERROR(C${k + 1}+C${k + 1}, C${k + 1}*2)`, result: 0 };
+		sheet.getCell('C40').value = { formula: '1/0', result: 0 };
+		sheet.getCell('D1').value = { formula: 'D2+D2', result: 0 };
+		sheet.getCell('D2').value = { formula: 'D1+1', result: 0 };
+		sheet.getCell('A7').value = 'проба';
+	});
+	const started = Date.now();
+	const read = cellReader(workbook, common, 7);
+	assert.equal(read('Results', 'C', '1'), null);
+	assert.equal(read('Results', 'D', '1'), null);
+	assert.ok(Date.now() - started < 1000, `${Date.now() - started} мс`);
+});
+
 test('маркировка-дата и строка-шаблон с пробелами', () => {
 	const workbook = tinyBook((sheet) => {
 		sheet.getCell('A7').value = new Date(Date.UTC(2026, 10, 23));
