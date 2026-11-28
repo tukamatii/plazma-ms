@@ -42,6 +42,15 @@ test('настройки: rev растёт, устаревший rev — кон�
 	assert.equal(store.getSettings().elements.length, 60);
 });
 
+test('значащие цифры элемента сохраняются', (t) => {
+	const store = open(t);
+	const s = store.getSettings();
+	store.saveSettings({ elements: [{ ...s.elements[0], digits: '3' }, { name: 'Без цифр' }], elementsRev: s.elementsRev });
+	const [first, second] = store.getSettings().elements;
+	assert.equal(first.digits, '3');
+	assert.equal(second.digits, '');
+});
+
 test('настройки чистятся: лишние поля, длина, число элементов', (t) => {
 	const store = open(t);
 	store.saveSettings({ elements: Array.from({ length: 600 }, () => ({ name: 'x'.repeat(900), evil: 1 })), elementsRev: 1 });

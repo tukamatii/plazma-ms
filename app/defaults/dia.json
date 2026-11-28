@@ -129,7 +129,8 @@
     "ocean": "2900",
     "margin": "0",
     "factor": "2.14",
-    "unit": "мкг/л"
+    "unit": "мкг/л",
+    "digits": "3"
   },
   {
     "name": "PO<sub>4</sub><sup>3-</sup> (фосфаты)",

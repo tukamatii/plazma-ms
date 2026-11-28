@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SCHEMA_VERSION = 1;
-const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin'];
+const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow'];
 const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
 const MAX_ELEMENTS = 500;
