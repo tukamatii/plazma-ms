@@ -205,7 +205,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.deepEqual([body.labels['Results!E'], body.labels['Results!BN']], ['Na', '']);
 		assert.deepEqual(res.body.labelChanges, []);
 		assert.deepEqual(body.samples[0], {
-			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
+			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: false, deleted: false,
 			comment: '', compareUpload: '', compareMark: '',
 			counts: body.samples[0].counts, outside: body.samples[0].outside,
 		});
@@ -259,6 +259,13 @@ describe('сервер: вход, защита, настройки, пробы, 
 	test('ZIP: файл на пробу, совпавшие маркировки получают (2)', async () => {
 		const dup = await fixtureWith((sheet) => (sheet.getCell('A8').value = sheet.getCell('A7').value));
 		second = (await s.upload(dup, 'Декабрь.xlsx')).body.upload;
+		// по умолчанию в выгрузке ничего: общий PDF и ZIP — только после отметки
+		assert.equal((await s.request('GET', `/api/uploads/${second.id}/zip`)).status, 409);
+		// страница шлёт правку пробы целиком: поля как есть и отметку
+		const fields = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'comment', 'compareUpload', 'compareMark'];
+		const all = (await s.json('GET', `/api/uploads/${second.id}/samples`)).body.samples;
+		const edits = [...new Map(all.map((x) => [x.mark, { mark: x.mark, include: true, ...Object.fromEntries(fields.map((f) => [f, x[f]])) }])).values()];
+		assert.equal((await s.json('PATCH', `/api/uploads/${second.id}/samples`, { body: { edits } })).status, 204);
 		const res = await s.request('GET', `/api/uploads/${second.id}/zip`);
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('content-type'), 'application/zip');

@@ -124,7 +124,7 @@ test('настройки чистятся: лишние поля, длина, ч
 test('загрузки: текущая — последняя, её не удалить, правки уходят каскадом', (t) => {
 	const store = open(t);
 	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
-	store.saveEdits(a.id, [{ mark: 'M1', number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: null, skip: false }]);
+	store.saveEdits(a.id, [{ mark: 'M1', number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: null, selected: false }]);
 	const b = store.addUpload({ name: 'b\u0007.xlsx', xlsx: fixture, marks: ['M1'] });
 	assert.equal(b.name, 'b.xlsx');
 	assert.equal(store.currentUploadId(), b.id);
@@ -141,17 +141,34 @@ test('загрузки: текущая — последняя, её не уда�
 test('правки: только отличия, пустая правка удаляется', (t) => {
 	const store = open(t);
 	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
-	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: '90', skip: true }]);
-	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, skip: true });
-	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: null, skip: false }]);
+	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: '90', selected: true }]);
+	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, selected: true });
+	store.saveEdits(id, [{ mark: 'M1', number: null, zakaz4ik: null, dateOtb: null, obem: null, selected: false }]);
 	assert.equal(store.getEdits(id).size, 0);
+});
+
+test('отметка для выгрузки: по умолчанию нет, в следующую загрузку не переходит, переход 4 → 5 снимает все', (t) => {
+	const dataDir = tempDir(t);
+	let store = openStore({ dataDir, defaultsDir });
+	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture, marks: ['M1', 'M2'] });
+	store.saveEdits(a.id, [{ mark: 'M1', obem: '90', selected: true }, { mark: 'M2', selected: true }]);
+	assert.deepEqual([store.getEdits(a.id).get('M1').selected, store.getEdits(a.id).get('M2').selected], [true, true]);
+	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M1', 'M2'] });
+	// правка M1 перешла, отметка — нет; у M2 только отметка — строки нет вовсе
+	assert.deepEqual([store.getEdits(b.id).get('M1').obem, store.getEdits(b.id).get('M1').selected, store.getEdits(b.id).has('M2')], ['90', false, false]);
+	// база 2.2.0-rc.14: колонки selected нет, skip = 0 значило «в выгрузке»
+	store.db.exec('ALTER TABLE sample_edits DROP COLUMN selected; PRAGMA user_version = 4');
+	store.close();
+	store = open(t, dataDir);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+	assert.deepEqual([store.getEdits(a.id).get('M1').obem, store.getEdits(a.id).get('M1').selected], ['90', false]);
 });
 
 test('правки: заключение до 2000 символов, сравнение; переходят в следующую загрузку', (t) => {
 	const store = open(t);
 	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
 	const comment = 'Снизить дозировку калия.\n' + 'x'.repeat(3000);
-	store.saveEdits(a.id, [{ mark: 'M1', comment, compareUpload: '7', compareMark: 'M0', skip: false }]);
+	store.saveEdits(a.id, [{ mark: 'M1', comment, compareUpload: '7', compareMark: 'M0', selected: false }]);
 	const edit = store.getEdits(a.id).get('M1');
 	assert.equal(edit.comment.length, 2000);
 	assert.deepEqual([edit.compareUpload, edit.compareMark], ['7', 'M0']);
@@ -159,18 +176,18 @@ test('правки: заключение до 2000 символов, сравн�
 	assert.equal(store.getEdits(b.id).get('M1').comment, edit.comment);
 });
 
-test('переход схемы 3 → 4: столбцы заключения и сравнения, правки целы', (t) => {
+test('переход схемы 3 → 5: столбцы заключения и сравнения, правки целы', (t) => {
 	const dataDir = tempDir(t);
 	let store = openStore({ dataDir, defaultsDir });
 	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
-	store.saveEdits(id, [{ mark: 'M1', obem: '90', skip: false }]);
+	store.saveEdits(id, [{ mark: 'M1', obem: '90', selected: false }]);
 	for (const column of ['comment', 'compareUpload', 'compareMark']) store.db.exec(`ALTER TABLE sample_edits DROP COLUMN ${column}`);
 	store.db.exec('PRAGMA user_version = 3');
 	store.close();
 	store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
-	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, skip: false });
-	store.saveEdits(id, [{ mark: 'M1', obem: '90', comment: 'ok', skip: false }]);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, selected: false });
+	store.saveEdits(id, [{ mark: 'M1', obem: '90', comment: 'ok', selected: false }]);
 	assert.equal(store.getEdits(id).get('M1').comment, 'ok');
 });
 
@@ -250,7 +267,7 @@ test('пустое сохранение ничего не меняет, прав
 	const store = open(t);
 	assert.deepEqual(store.saveSettings({}), { commonRev: 1, elementsRev: 1 });
 	const a = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
-	store.saveEdits(a.id, ['M1', 'M2'].map((mark) => ({ mark, number: null, zakaz4ik: mark, dateOtb: null, obem: null, skip: false })));
+	store.saveEdits(a.id, ['M1', 'M2'].map((mark) => ({ mark, number: null, zakaz4ik: mark, dateOtb: null, obem: null, selected: false })));
 	const b = store.addUpload({ name: 'b.xlsx', xlsx: fixture, marks: ['M2', 'M3'] });
 	assert.deepEqual([...store.getEdits(b.id).keys()], ['M2']);
 	assert.equal(store.getEdits(a.id).size, 2);
@@ -333,7 +350,7 @@ test('схема 2 из 2.2.0-rc дополняется номерами, счё
 	writeLegacy(dataDir, { 'rep.json': JSON.stringify({ number: ' 239-26 ' }) });
 
 	const store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
 	assert.deepEqual([...store.getDeleted(id)], [[7, 'M1']]);
 	store.assignNumbers(id, ['M1', 'M2'], 2026);
 	assert.deepEqual([...store.getNumbers(id).values()], ['240-26', '241-26']);
@@ -368,7 +385,7 @@ test('удалённые пробы: по строке, не переходят 
 	assert.equal(store.db.prepare('SELECT count(*) AS n FROM deleted_samples').get().n, 0);
 });
 
-test('схема 1 переходит в 4 без потерь, повторный старт ничего не меняет', (t) => {
+test('схема 1 переходит в 5 без потерь, повторный старт ничего не меняет', (t) => {
 	const dataDir = tempDir(t);
 	const { DatabaseSync } = require('node:sqlite');
 	const old = new DatabaseSync(path.join(dataDir, 'plazma.db'));
@@ -387,7 +404,7 @@ test('схема 1 переходит в 4 без потерь, повторны
 
 	for (let i = 0; i < 2; i++) {
 		const store = openStore({ dataDir, defaultsDir });
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 4);
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
 		assert.deepEqual(store.listUploads().map((u) => [u.name, u.sampleCount]), [['old.xlsx', null]]);
 		assert.equal(store.getNumbers(1).size, 0);
 		assert.deepEqual([store.getEdits(1).get('M1').obem, store.getEdits(1).get('M1').comment], ['90', null]);
