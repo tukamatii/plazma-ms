@@ -70,6 +70,8 @@ createApp({
 		uploadId: null,
 		settingsMode: 'snapshot',
 		sampleData: null,
+		// следующий номер отчёта года; input — то, что в поле, сохраняется при уходе с него
+		counter: { year: 0, next: 0, input: '', error: '' },
 		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
 		sampleFields: {},
 		dirtyMarks: new Set(),
@@ -175,6 +177,11 @@ createApp({
 			this.keep = { keepDays: data.keepDays, keepMb: data.keepMb };
 		},
 		async loadSamples() {
+			await this.fetchSamples();
+			// счёт двигают загрузка Excel и год в дате отчёта — перечитываем вместе с пробами
+			await this.loadCounter();
+		},
+		async fetchSamples() {
 			const id = this.uploadId;
 			if (!id) {
 				this.sampleData = null;
@@ -192,6 +199,27 @@ createApp({
 				if (!this.dirtyMarks.has(s.mark)) this.sampleFields[s.mark] = Object.fromEntries(SAMPLE_FIELDS.map((f) => [f, s[f]]));
 			}
 			this.sampleData = data;
+		},
+		async loadCounter() {
+			const { year, next } = await api('GET', '/api/counter');
+			const editing = this.counter.input !== String(this.counter.next) && year === this.counter.year;
+			Object.assign(this.counter, { year, next }, editing ? {} : { input: String(next), error: '' });
+		},
+		async saveCounter() {
+			const input = this.counter.input.trim();
+			const next = Number(input);
+			if (!/^\d+$/.test(input) || next < 1 || next > 99999) {
+				this.counter.error = 'Целое число от 1 до 99999';
+				return;
+			}
+			try {
+				const saved = await api('PUT', '/api/counter', { year: this.counter.year, next });
+				Object.assign(this.counter, saved, { input: String(saved.next), error: '' });
+				this.say(`Следующий номер отчёта ${String(saved.next).padStart(3, '0')}-${String(saved.year).slice(-2)}`);
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.counter.error = 'Не сохранено: ' + e.message;
+			}
 		},
 		async uploadGone(message) {
 			this.showToast(message);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const ExcelJS = require('exceljs');
 const elements = require('../defaults/dia.json');
-const { parseMark, findSamples, buildSamples, sampleValues, sampleReport, toEdit, cellReader, MAX_SAMPLES } = require('../lib/samples');
+const { parseMark, reportYear, findSamples, buildSamples, sampleValues, sampleReport, toEdit, cellReader, MAX_SAMPLES } = require('../lib/samples');
 const { renderReport } = require('../lib/pdf');
 
 const common = { markPage: 'Results', markCol: 'A', markRow: '4', date: '01.12.2026', dataAnalize: '', pribor: '' };
@@ -22,9 +22,9 @@ const salinity = (na, cl) => {
 };
 
 test('разбор маркировки', () => {
-	assert.deepEqual(parseMark('1М23.11.2026 Семенов 9981'), { number: '1М23.11.2026', zakaz4ik: 'Семенов 9981', dateOtb: '23.11.2026', obem: '' });
-	assert.deepEqual(parseMark('2М8.11.2026 Астана'), { number: '2М8.11.2026', zakaz4ik: 'Астана', dateOtb: '08.11.2026', obem: '' });
-	assert.deepEqual(parseMark('403Б(С)-МР-450.23'), { number: '403Б(С)-МР-450.23', zakaz4ik: '', dateOtb: '', obem: '' });
+	assert.deepEqual(parseMark('1М23.11.2026 Семенов 9981'), { zakaz4ik: 'Семенов 9981', dateOtb: '23.11.2026', obem: '' });
+	assert.deepEqual(parseMark('2М8.11.2026 Астана'), { zakaz4ik: 'Астана', dateOtb: '08.11.2026', obem: '' });
+	assert.deepEqual(parseMark('403Б(С)-МР-450.23'), { zakaz4ik: '', dateOtb: '', obem: '' });
 	assert.equal(parseMark('1М23.11.2026').zakaz4ik, '');
 });
 
@@ -98,11 +98,20 @@ test('неподдерживаемая формула — нет данных', 
 	assert.equal(cellReader(workbook, common, 9)('Results', 'BL', '3'), null);
 });
 
+test('год номера отчёта — из даты отчёта, без неё — текущий по Москве', () => {
+	assert.equal(reportYear({ date: '28.11.2026' }), 2026);
+	assert.equal(reportYear({ date: ' 3.1.2027 ' }), 2027);
+	assert.equal(reportYear({ date: '' }, new Date('2026-12-31T21:30:00Z')), 2027);
+	assert.equal(reportYear({}, new Date('2026-12-31T20:30:00Z')), 2026);
+});
+
 test('правки поверх значений из маркировки и итоги', async () => {
 	const edits = new Map([['1М23.11.2026 Клиент 1', { number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: '120', skip: true }]]);
-	const { samples } = buildSamples(await load(), { elements, common }, edits);
+	const numbers = new Map([['1М23.11.2026 Клиент 1', '240-26']]);
+	const { samples } = buildSamples(await load(), { elements, common }, edits, numbers);
 	const first = samples[0];
-	assert.equal(first.number, '1М23.11.2026');
+	assert.equal(first.number, '240-26');
+	assert.equal(samples[1].number, '');
 	assert.equal(first.zakaz4ik, 'Иванов');
 	assert.equal(first.obem, '120');
 	assert.equal(first.include, false);
@@ -110,11 +119,12 @@ test('правки поверх значений из маркировки и и
 	assert.equal(samples[1].include, true);
 });
 
-test('toEdit хранит только отличия от маркировки', () => {
-	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '1М23.11.2026', zakaz4ik: 'Семенов', dateOtb: '23.11.2026', obem: '', include: true }),
+test('toEdit хранит только отличия от маркировки и выданного номера', () => {
+	const numbers = new Map([['1М23.11.2026 Семенов', '240-26']]);
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '240-26', zakaz4ik: 'Семенов', dateOtb: '23.11.2026', obem: '', include: true }, numbers),
 		{ mark: '1М23.11.2026 Семенов', skip: false, number: null, zakaz4ik: null, dateOtb: null, obem: null });
-	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', obem: '90', include: false }),
-		{ mark: '1М23.11.2026 Семенов', skip: true, number: null, zakaz4ik: null, dateOtb: null, obem: '90' });
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '239-26', obem: '90', include: false }, numbers),
+		{ mark: '1М23.11.2026 Семенов', skip: true, number: '239-26', zakaz4ik: null, dateOtb: null, obem: '90' });
 });
 
 // Маленькая книга под конкретный случай: строка 4 — шаблон, ниже пробы
@@ -226,13 +236,13 @@ test('дубли маркировки делят правки', () => {
 		sheet.getCell('A8').value = '1М1.12.2026 Иванов';
 	});
 	const edits = new Map([['1М1.12.2026 Иванов', { number: null, zakaz4ik: null, dateOtb: null, obem: '50', skip: false }]]);
-	const { samples } = buildSamples(workbook, { elements: [], common }, edits);
+	const { samples } = buildSamples(workbook, { elements: [], common }, edits, new Map());
 	assert.deepEqual(samples.map((s) => [s.row, s.obem, s.dateOtb]), [[7, '50', '01.12.2026'], [8, '50', '01.12.2026']]);
 });
 
 test('PDF пробы собирается', async () => {
 	const workbook = await load();
-	const [sample] = buildSamples(workbook, { elements, common }, new Map()).samples;
+	const [sample] = buildSamples(workbook, { elements, common }, new Map(), new Map()).samples;
 	const pdf = await renderReport({ arrDia: elements, ...sampleReport(workbook, { common }, sample) });
 	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
 });

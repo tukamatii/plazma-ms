@@ -1,11 +1,11 @@
-// Хранилище на встроенном SQLite: настройки (элементы и общие поля), загрузки Excel с историей
-// и правки проб. Файл один — data/plazma.db; бэкап снимает его копию через bin/snapshot.js.
+// Хранилище на встроенном SQLite: настройки (элементы и общие поля), загрузки Excel с историей,
+// правки и номера отчётов проб. Файл один — data/plazma.db; бэкап снимает его копию через bin/snapshot.js.
 
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow'];
 const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
@@ -24,6 +24,15 @@ const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, text(obj[
 const cleanElements = (list) => list.slice(0, MAX_ELEMENTS).map((d) => pick(d, ELEMENT_FIELDS));
 const cleanName = (name) => String(name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || 'upload.xlsx';
 const toBuffer = (blob) => Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength);
+
+const NUMBERS_TABLE = `
+	CREATE TABLE sample_numbers (
+		upload_id INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+		mark TEXT NOT NULL,
+		number TEXT NOT NULL,
+		PRIMARY KEY (upload_id, mark)
+	);
+`;
 
 const SCHEMA = `
 	CREATE TABLE settings (
@@ -49,7 +58,12 @@ const SCHEMA = `
 		skip INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (upload_id, mark)
 	);
+	${NUMBERS_TABLE}
 `;
+// 2.1.0 → 2.1.1: номера отчётов «NNN-ГГ» вместо номера из маркировки
+const MIGRATIONS = {
+	1: NUMBERS_TABLE,
+};
 
 const openDatabase = (file) => {
 	const db = new DatabaseSync(file);
@@ -57,6 +71,7 @@ const openDatabase = (file) => {
 	db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 	const version = db.prepare('PRAGMA user_version').get().user_version;
 	if (version === 0) db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
+	else if (MIGRATIONS[version]) db.exec(`BEGIN; ${MIGRATIONS[version]} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
 	else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
 	return db;
 };
@@ -103,10 +118,26 @@ const migrateFromJson = (file, { dataDir, defaultsDir }) => {
 	fs.renameSync(tmp, file);
 };
 
+// Счётчик номеров отчётов — следующий номер по годам, { "2026": 240 }. Заводится один раз и
+// продолжает последний номер 2.0.0 «239-26» из rep.json; битый rep.json счётчик не ломает
+const OLD_NUMBER = /^\s*(\d+)-(\d{2})\s*$/;
+const seedCounter = (dataDir) => {
+	let rep = null;
+	try {
+		rep = readJson(path.join(dataDir, 'rep.json'), null);
+	} catch (e) {}
+	const m = OLD_NUMBER.exec(String(rep?.number ?? ''));
+	return m ? { [2000 + Number(m[2])]: Number(m[1]) + 1 } : {};
+};
+const formatNumber = (n, year) => `${String(n).padStart(3, '0')}-${String(year).slice(-2)}`;
+
 const openStore = ({ dataDir, defaultsDir }) => {
 	const file = path.join(dataDir, 'plazma.db');
 	if (!fs.existsSync(file)) migrateFromJson(file, { dataDir, defaultsDir });
 	const db = openDatabase(file);
+	if (!db.prepare("SELECT 1 FROM settings WHERE key = 'counter'").get()) {
+		db.prepare("INSERT INTO settings (key, value, rev) VALUES ('counter', ?, 1)").run(JSON.stringify(seedCounter(dataDir)));
+	}
 
 	const transaction = (fn) => {
 		db.exec('BEGIN IMMEDIATE');
@@ -170,9 +201,32 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return row ? toBuffer(row.xlsx) : null;
 	};
 
-	// marks — маркировки проб нового файла: их правки переезжают из предыдущей загрузки.
-	// Предыдущая загрузка замораживает живые настройки: с ними уходили её отчёты
-	const addUpload = ({ name, xlsx, marks = [] }) => transaction(() => {
+	const getCounter = () => readSetting('counter').value;
+	const writeCounter = (counter) => db.prepare("UPDATE settings SET value = ?, rev = rev + 1 WHERE key = 'counter'").run(JSON.stringify(counter));
+	// Ручная поправка счёта, если номера ушли зря: следующая проба года year получит номер next
+	const setCounter = (year, next) => transaction(() => writeCounter({ ...getCounter(), [year]: next }));
+
+	// Маркировкам загрузки без номера — следующие номера года по порядку проб. Номер выдаётся один
+	// раз: повторный вызов и перезагрузка того же файла номера не меняют
+	const numberMarks = (uploadId, marks, year) => {
+		const numbered = new Set(db.prepare('SELECT mark FROM sample_numbers WHERE upload_id = ?').all(uploadId).map((r) => r.mark));
+		const fresh = [...new Set(marks)].filter((mark) => !numbered.has(mark));
+		if (!fresh.length) return;
+		const counter = getCounter();
+		let next = counter[year] ?? 1;
+		const insert = db.prepare('INSERT INTO sample_numbers (upload_id, mark, number) VALUES (?, ?, ?)');
+		for (const mark of fresh) insert.run(uploadId, mark, formatNumber(next++, year));
+		writeCounter({ ...counter, [year]: next });
+	};
+	const assignNumbers = (uploadId, marks, year) => transaction(() => numberMarks(uploadId, marks, year));
+
+	const getNumbers = (uploadId) => new Map(db.prepare('SELECT mark, number FROM sample_numbers WHERE upload_id = ?').all(uploadId)
+		.map((r) => [r.mark, r.number]));
+
+	// marks — маркировки проб нового файла: их правки и номера переезжают из предыдущей загрузки,
+	// новым маркировкам выдаются номера года year. Предыдущая загрузка замораживает живые
+	// настройки: с ними уходили её отчёты
+	const addUpload = ({ name, xlsx, marks = [], year = new Date().getFullYear() }) => transaction(() => {
 		const previous = currentUploadId();
 		const uploadedAt = new Date().toISOString();
 		const { lastInsertRowid } = db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx) VALUES (?, ?, ?, ?)')
@@ -184,7 +238,11 @@ const openStore = ({ dataDir, defaultsDir }) => {
 			db.prepare(`INSERT INTO sample_edits (upload_id, mark, number, zakaz4ik, dateOtb, obem, skip)
 				SELECT ?, mark, number, zakaz4ik, dateOtb, obem, skip FROM sample_edits
 				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
+			db.prepare(`INSERT INTO sample_numbers (upload_id, mark, number)
+				SELECT ?, mark, number FROM sample_numbers
+				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
 		}
+		numberMarks(id, marks, year);
 		return uploadMeta({ id, name: cleanName(name), uploaded_at: uploadedAt, size: xlsx.length, has_snapshot: 0 }, id);
 	});
 
@@ -258,6 +316,10 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		getUploadMeta,
 		getUploadXlsx,
 		addUpload,
+		assignNumbers,
+		getNumbers,
+		getCounter,
+		setCounter,
 		settingsFor,
 		deleteUpload,
 		currentUploadId,
