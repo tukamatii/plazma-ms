@@ -14,6 +14,8 @@ const root = path.join(__dirname, '..');
 const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'results.xlsx'));
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const USER = 'lab', PASSWORD = 'pw-test';
+// Тесты вокруг полуночи по Москве могут разойтись с сервером на день — это не баг имени
+const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
 
 const freePort = () => new Promise((resolve) => {
 	const srv = net.createServer().listen(0, '127.0.0.1', () => {
@@ -223,7 +225,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('content-type'), 'application/pdf');
 		assert.equal(res.headers.get('cache-control'), 'no-store');
-		assert.equal(res.headers.get('content-disposition'), `inline; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent('Отчет 1М18.11.2026 Клиент 3.pdf')}`);
+		assert.equal(res.headers.get('content-disposition'), `inline; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent(`${today}_ДЗ_1М18.11.2026 Клиент 3.pdf`)}`);
 		assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
 		const missing = await s.request('GET', `/api/uploads/${first.id}/samples/5/pdf`);
 		assert.equal(missing.status, 404);
@@ -237,11 +239,11 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const res = await s.request('GET', `/api/uploads/${second.id}/zip`);
 		assert.equal(res.status, 200);
 		assert.equal(res.headers.get('content-type'), 'application/zip');
-		assert.match(res.headers.get('content-disposition'), /^attachment; filename="reports.zip"; filename\*=UTF-8''/);
+		assert.equal(res.headers.get('content-disposition'), `attachment; filename="reports.zip"; filename*=UTF-8''${encodeURIComponent(`${today}_ДЗ_Декабрь.zip`)}`);
 		const names = Object.keys((await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()))).files);
 		assert.equal(names.length, 33);
-		assert.ok(names.includes('Отчет 1М23.11.2026 Клиент 1.pdf'));
-		assert.ok(names.includes('Отчет 1М23.11.2026 Клиент 1 (2).pdf'));
+		assert.ok(names.includes(`${today}_ДЗ_1М23.11.2026 Клиент 1.pdf`));
+		assert.ok(names.includes(`${today}_ДЗ_1М23.11.2026 Клиент 1 (2).pdf`));
 	});
 
 	test('правки переходят в следующую загрузку, у предыдущей — снимок настроек', async () => {
@@ -261,7 +263,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 	test('общий PDF; ни одной отмеченной пробы — 409', async () => {
 		const all = await s.request('GET', `/api/uploads/${second.id}/pdf`);
 		assert.equal(all.status, 200);
-		assert.match(all.headers.get('content-disposition'), /^inline; filename="reports.pdf"/);
+		assert.equal(all.headers.get('content-disposition'), `inline; filename="reports.pdf"; filename*=UTF-8''${encodeURIComponent(`${today}_ДЗ_Декабрь.pdf`)}`);
 		const samples = (await s.json('GET', `/api/uploads/${first.id}/samples`)).body.samples;
 		await s.json('PATCH', `/api/uploads/${first.id}/samples`, { body: { edits: samples.map((x) => ({ mark: x.mark, include: false })) } });
 		for (const kind of ['pdf', 'zip']) {
