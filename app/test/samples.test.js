@@ -121,6 +121,10 @@ test('нитрат, нитрит и аммоний — из столбцов BN,
 	const { samples } = buildSamples(workbook, { elements, common }, new Map(), new Map());
 	const at = (row) => samples.find((s) => s.row === row).counts;
 	assert.deepEqual([at(9).hidden, at(10).hidden], [1, 3]);
+	// перечень вне нормы для карточки пробы: нитрат выше нормы, пустой аммоний туда не попадает
+	const outside = samples.find((x) => x.row === 9).outside;
+	assert.deepEqual(outside.find((v) => v.name.startsWith('NO<sub>3')), { name: valueOf(values, 'NO<sub>3').name, display: '12.5', unit: valueOf(values, 'NO<sub>3').unit, status: 'high' });
+	assert.ok(!outside.some((v) => v.name.startsWith('NH<sub>4')));
 });
 
 test('правки поверх значений из маркировки и итоги', async () => {
@@ -159,6 +163,9 @@ test('разделы не считаются в итогах и идут в зн
 	assert.equal(Object.values(samples[0].counts).reduce((a, b) => a + b, 0), elements.length);
 	const values = sampleValues(await load(), { elements: withSection, common }, 7);
 	assert.deepEqual(values[0], { name: 'Макро', section: true });
+	// перечень вне нормы совпадает с тем, что показывают «Значения» и PDF
+	assert.deepEqual(samples[0].outside, values.filter((v) => v.status === 'high' || v.status === 'low')
+		.map(({ name, display, unit, status }) => ({ name, display, unit, status })));
 	assert.equal(values[1].cell, 'Results!E4');
 	assert.equal(typeof values[1].value, 'number');
 });

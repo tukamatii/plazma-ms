@@ -189,45 +189,105 @@
 						<span class="hint" v-if="visibleSamples.length !== samples.length">Показано {{ visibleSamples.length }} из {{ samples.length }}
 							<button class="link-btn" type="button" @click="clearFilter">показать все</button></span>
 					</div>
-					<div class="table-scroll" v-if="samples.length">
-						<table class="elements samples">
-							<thead>
-								<tr>
-									<th class="c-check"><input type="checkbox" :checked="allIncluded" @change="toggleAll" :aria-label="visibleSamples.length === samples.length ? 'Отметить все пробы' : 'Отметить показанные пробы'"></th>
-									<th>Маркировка</th>
-									<th>Отчет №</th>
-									<th>Заказчик</th>
-									<th>Дата отбора</th>
-									<th class="num">Объём, л</th>
-									<th>Итог</th>
-									<th class="c-actions"><span class="sr">Действия</span></th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr v-if="!visibleSamples.length"><td class="empty-row" colspan="8">Нет проб под этот фильтр</td></tr>
-								<tr v-for="s in visibleSamples" :key="s.row" :class="{ 'is-off': !sampleFields[s.mark].include }">
-									<td class="c-check"><input type="checkbox" v-model="sampleFields[s.mark].include" @change="touchSample(s.mark)" :aria-label="'В выгрузку: ' + s.mark"></td>
-									<td class="c-mark"><span class="mono">{{ s.mark || '—' }}</span> <span class="row-no">стр. {{ s.row }}</span></td>
-									<td><input class="cell mono w-number" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'Номер отчёта, ' + s.mark"></td>
-									<td><input class="cell w-client" v-model="sampleFields[s.mark].zakaz4ik" @input="touchSample(s.mark)" :aria-label="'Заказчик, ' + s.mark"></td>
-									<td><input class="cell mono w-date" v-model="sampleFields[s.mark].dateOtb" @input="touchSample(s.mark)" placeholder="дд.мм.гггг" :aria-label="'Дата отбора, ' + s.mark"></td>
-									<td><input class="cell mono w-num" v-model="sampleFields[s.mark].obem" @input="touchSample(s.mark)" inputmode="decimal" :aria-label="'Объём аквариума, ' + s.mark"></td>
-									<td class="c-summary">
-										<span class="chip is-ok">{{ s.counts.ok }}</span>
-										<span class="chip is-warn" v-if="s.counts.high + s.counts.low" :title="'вне нормы'">{{ s.counts.high + s.counts.low }} вне</span>
-										<span class="chip is-empty" v-if="s.counts.nodata" title="без данных">{{ s.counts.nodata }} нет</span>
-										<span class="chip is-bad" v-if="s.counts.invalid" title="ошибка в настройках">{{ s.counts.invalid }} ош.</span>
-										<span class="chip is-quiet" v-if="sampleFields[s.mark].comment" title="есть заключение лаборатории">закл.</span>
-										<span class="chip is-quiet" v-if="sampleFields[s.mark].compareMark" title="в PDF есть сравнение с прошлым анализом">сравн.</span>
-									</td>
-									<td class="c-actions">
-										<button class="btn btn-ghost" type="button" @click="openValues(s, $event)" :aria-label="'Значения, заключение и сравнение, ' + s.mark">Проба</button>
-										<button class="btn btn-ghost" type="button" :disabled="!!pdf.busy" @click="openSamplePdf(s)">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
-										<button class="btn btn-ghost del" type="button" :id="'del-' + s.row" @click="deleteSample(s)" :aria-label="'Удалить пробу ' + (s.mark || 'стр. ' + s.row)" title="Удалить пробу">✕</button>
-									</td>
-								</tr>
-							</tbody>
-						</table>
+					<div class="cards-bar" v-if="samples.length">
+						<label class="check-all"><input type="checkbox" :checked="allIncluded" @change="toggleAll">
+							{{ visibleSamples.length === samples.length ? 'Отметить все для выгрузки' : 'Отметить показанные для выгрузки' }}</label>
+						<button class="btn btn-ghost" type="button" v-if="visibleSamples.length" @click="allOpen ? collapseAll() : expandAll()">
+							{{ allOpen ? 'Свернуть все значения' : 'Раскрыть все значения' }}</button>
+					</div>
+					<p class="hint" v-if="samples.length && !visibleSamples.length">Нет проб под этот фильтр</p>
+					<div class="cards" v-if="samples.length">
+						<article v-for="s in visibleSamples" :key="s.row" class="sample-card" :class="{ 'is-off': !sampleFields[s.mark].include }" :aria-labelledby="'card-' + s.row">
+							<div class="card-head">
+								<input type="checkbox" v-model="sampleFields[s.mark].include" @change="touchSample(s.mark)" :aria-label="'В выгрузку: ' + s.mark">
+								<h3 :id="'card-' + s.row"><span class="mono">{{ s.mark || '—' }}</span> <span class="row-no">стр. {{ s.row }}</span></h3>
+								<div class="card-actions">
+									<button class="btn btn-ghost" type="button" :aria-expanded="openRows.has(s.row) ? 'true' : 'false'" :aria-controls="'values-' + s.row"
+										@click="toggleValues(s)" :aria-label="(openRows.has(s.row) ? 'Скрыть значения, ' : 'Все значения, ') + s.mark">{{ openRows.has(s.row) ? 'Скрыть значения' : 'Все значения' }}</button>
+									<button class="btn btn-ghost" type="button" :disabled="!!pdf.busy" @click="openSamplePdf(s)" :aria-label="'PDF, ' + s.mark">{{ pdf.busy === 'one:' + s.row ? '…' : 'PDF' }}</button>
+									<button class="btn btn-ghost del" type="button" :id="'del-' + s.row" @click="deleteSample(s)" :aria-label="'Удалить пробу ' + (s.mark || 'стр. ' + s.row)" title="Удалить пробу">✕</button>
+								</div>
+							</div>
+							<div class="card-fields">
+								<label class="field"><span>№ отчёта</span><input class="input mono" v-model="sampleFields[s.mark].number" @input="touchSample(s.mark)" :aria-label="'№ отчёта, ' + s.mark"></label>
+								<label class="field"><span>Заказчик</span><input class="input" v-model="sampleFields[s.mark].zakaz4ik" @input="touchSample(s.mark)" :aria-label="'Заказчик, ' + s.mark"></label>
+								<label class="field"><span>Дата отбора</span><input class="input mono" v-model="sampleFields[s.mark].dateOtb" @input="touchSample(s.mark)" placeholder="дд.мм.гггг" :aria-label="'Дата отбора, ' + s.mark"></label>
+								<label class="field"><span>Объём, л</span><input class="input mono" v-model="sampleFields[s.mark].obem" @input="touchSample(s.mark)" inputmode="decimal" :aria-label="'Объём аквариума, ' + s.mark"></label>
+							</div>
+							<p class="card-summary">
+								<span class="chip is-warn" v-if="s.outside.length">Вне нормы: {{ s.outside.length }}</span>
+								<span v-if="s.outside.length" class="outside-list">
+									<span v-for="(v, i) in s.outside" :key="i" class="outside-item">{{ plainName(v.name) }} <b class="mono">{{ v.display }}</b>&nbsp;<span :aria-label="v.status === 'high' ? 'выше нормы' : 'ниже нормы'">{{ v.status === 'high' ? '↑' : '↓' }}</span></span>
+								</span>
+								<span class="chip is-ok" v-else>Все показатели в норме</span>
+								<span class="summary-rest">в норме: {{ s.counts.ok + s.counts.below }}<template v-if="s.counts.nodata">, нет данных: {{ s.counts.nodata }}</template><template v-if="s.counts.invalid">, <span class="text-bad">ошибка настроек: {{ s.counts.invalid }}</span></template></span>
+							</p>
+							<div class="card-line">
+								<span class="card-label">Заключение</span>
+								<template v-if="editing.row === s.row && editing.part === 'comment'">
+									<textarea class="input" :id="'comment-' + s.row" rows="3" maxlength="2000" v-model="sampleFields[s.mark].comment" @input="touchSample(s.mark)"
+										:aria-label="'Заключение специалиста, ' + s.mark" aria-describedby="comment-hint"></textarea>
+									<button class="btn btn-ghost" type="button" @click="stopEditing">Готово</button>
+									<span class="hint" id="comment-hint">Печатается в PDF после итога</span>
+								</template>
+								<template v-else>
+									<span class="card-value" v-if="sampleFields[s.mark].comment">{{ sampleFields[s.mark].comment }}</span>
+									<button class="link-btn" type="button" @click="startComment(s)" :aria-label="(sampleFields[s.mark].comment ? 'Изменить заключение, ' : 'Добавить заключение, ') + s.mark">
+										{{ sampleFields[s.mark].comment ? 'Изменить' : 'Добавить заключение' }}</button>
+								</template>
+							</div>
+							<div class="card-line">
+								<span class="card-label">Сравнение с прошлым анализом</span>
+								<template v-if="editing.row === s.row && editing.part === 'compare'">
+									<label class="field"><span>Загрузка</span>
+										<select class="input" :id="'compare-upload-' + s.row" :value="compare.uploadId" @change="pickCompareUpload($event.target.value)">
+											<option value="">не сравнивать</option>
+											<option v-for="u in uploads" :key="u.id" :value="String(u.id)">{{ u.name }} · {{ formatTime(u.uploadedAt) }}</option>
+										</select>
+									</label>
+									<label class="field"><span>Проба</span>
+										<select class="input" :value="sampleFields[s.mark].compareMark" :disabled="!compare.uploadId || compare.loading" @change="setCompare($event.target.value)">
+											<option value="">{{ compare.loading ? 'загружаю…' : 'выберите пробу' }}</option>
+											<option v-for="c in compareChoices" :key="c.mark" :value="c.mark">{{ c.same ? '★ ' : '' }}{{ c.mark }}</option>
+										</select>
+									</label>
+									<button class="btn btn-ghost" type="button" @click="stopEditing">Готово</button>
+									<span class="hint">★ — тот же заказчик. Пробу выбирает специалист: чужие данные в отчёт клиента не попадут сами.</span>
+									<span class="error" v-if="compare.error" role="alert">{{ compare.error }}</span>
+								</template>
+								<template v-else>
+									<span class="card-value" v-if="sampleFields[s.mark].compareMark">{{ compareText(s) }}</span>
+									<span class="card-value muted" v-else>Не выбрано</span>
+									<button class="link-btn" type="button" @click="startCompare(s)" :aria-label="(sampleFields[s.mark].compareMark ? 'Изменить сравнение, ' : 'Выбрать прошлый анализ, ') + s.mark">
+										{{ sampleFields[s.mark].compareMark ? 'Изменить' : 'Выбрать' }}</button>
+									<button class="link-btn" type="button" v-if="sampleFields[s.mark].compareMark" @click="clearCompare(s)" :aria-label="'Убрать сравнение, ' + s.mark">Убрать</button>
+								</template>
+							</div>
+							<div class="card-values" :id="'values-' + s.row" v-if="openRows.has(s.row)">
+								<p class="hint" v-if="!cardValues[s.row] || cardValues[s.row].loading">Считаю…</p>
+								<p class="error" v-else-if="cardValues[s.row].error" role="alert">{{ cardValues[s.row].error }}</p>
+								<template v-else>
+									<p class="warning" v-if="cardValues[s.row].compareMissing" role="alert">Выбранный прошлый анализ недоступен — загрузку удалили из истории или пробы в ней нет. В PDF сравнения не будет.</p>
+									<div class="table-scroll">
+										<table class="elements">
+											<thead><tr><th>Показатель</th><th class="num">Значение</th><th class="num" v-if="cardValues[s.row].previous">Ранее ({{ cardValues[s.row].previous.dateOtb || '—' }})</th><th>Ед. изм.</th><th>Статус</th></tr></thead>
+											<tbody>
+												<tr v-for="(v, i) in cardValues[s.row].rows" :key="i" :class="{ 'is-section': v.section }">
+													<th v-if="v.section" scope="rowgroup" :colspan="cardValues[s.row].previous ? 5 : 4">{{ plainName(v.name) }}</th>
+													<template v-else>
+														<td>{{ plainName(v.name) }}</td>
+														<td class="num mono">{{ shownValue(v) }}</td>
+														<td class="num mono" v-if="cardValues[s.row].previous">{{ v.previous ? shownValue(v.previous) : '—' }}</td>
+														<td>{{ v.unit }}</td>
+														<td><span class="chip" :class="'is-' + chipKind(v.status)">{{ v.status === 'nodata' ? 'нет данных' : v.status === 'invalid' ? 'ошибка настроек' : v.statusText }}</span></td>
+													</template>
+												</tr>
+											</tbody>
+										</table>
+									</div>
+								</template>
+							</div>
+						</article>
 					</div>
 					<div class="deleted" v-if="deletedSamples.length">
 						<button class="btn btn-ghost" type="button" id="toggle-deleted" aria-controls="deleted-list" :aria-expanded="showDeleted ? 'true' : 'false'" @click="showDeleted = !showDeleted">
@@ -374,60 +434,6 @@
 			</div>
 		</section>
 	</main>
-
-	<dialog class="values" ref="valuesDialog" aria-labelledby="values-title" @close="onValuesClose">
-		<div class="values-head">
-			<h2 id="values-title">Проба <span class="mono">{{ values.sample ? values.sample.mark : '' }}</span></h2>
-			<button class="btn btn-ghost" type="button" @click="closeValues">Закрыть</button>
-		</div>
-		<div class="values-scroll" v-if="values.sample && sampleFields[values.sample.mark]">
-			<div class="values-edit">
-				<label class="field">
-					<span>Заключение лаборатории — печатается в PDF после итога</span>
-					<textarea class="input" id="sample-comment" rows="3" maxlength="2000" v-model="sampleFields[values.sample.mark].comment"
-						@input="touchSample(values.sample.mark)"></textarea>
-				</label>
-				<fieldset class="compare">
-					<legend>Сравнение с прошлым анализом — таблица «было — стало» в конце PDF</legend>
-					<label class="field"><span>Загрузка</span>
-						<select class="input" id="compare-upload" :value="compare.uploadId" @change="pickCompareUpload($event.target.value)">
-							<option value="">не сравнивать</option>
-							<option v-for="u in uploads" :key="u.id" :value="String(u.id)">{{ u.name }} · {{ formatTime(u.uploadedAt) }}</option>
-						</select>
-					</label>
-					<label class="field"><span>Проба</span>
-						<select class="input" id="compare-sample" :value="sampleFields[values.sample.mark].compareMark" :disabled="!compare.uploadId || compare.loading"
-							@change="setCompare($event.target.value)">
-							<option value="">{{ compare.loading ? 'загружаю…' : 'выберите пробу' }}</option>
-							<option v-for="c in compareChoices" :key="c.mark" :value="c.mark">{{ c.same ? '★ ' : '' }}{{ c.mark }}</option>
-						</select>
-					</label>
-					<p class="hint">★ — тот же заказчик. Пробу выбирает специалист: чужие данные в отчёт клиента не попадут сами.</p>
-					<p class="error" v-if="compare.error" role="alert">{{ compare.error }}</p>
-				</fieldset>
-			</div>
-			<p class="hint pad" v-if="values.loading">Считаю…</p>
-			<p class="error pad" v-else-if="values.error" role="alert">{{ values.error }}</p>
-			<template v-else>
-				<p class="warning pad" v-if="values.compareMissing" role="alert">Выбранный прошлый анализ недоступен — загрузку удалили из истории или пробы в ней нет. В PDF сравнения не будет.</p>
-				<table class="elements">
-					<thead><tr><th>Элемент</th><th class="num">Значение</th><th class="num" v-if="values.previous">Ранее ({{ values.previous.dateOtb || '—' }})</th><th>Ед. изм.</th><th>Статус</th></tr></thead>
-					<tbody>
-						<tr v-for="(v, i) in values.rows" :key="i" :class="{ 'is-section': v.section }">
-							<th v-if="v.section" scope="rowgroup" :colspan="values.previous ? 5 : 4">{{ plainName(v.name) }}</th>
-							<template v-else>
-								<td>{{ plainName(v.name) }}</td>
-								<td class="num mono">{{ shownValue(v) }}</td>
-								<td class="num mono" v-if="values.previous">{{ v.previous ? shownValue(v.previous) : '—' }}</td>
-								<td>{{ v.unit }}</td>
-								<td><span class="chip" :class="'is-' + chipKind(v.status)">{{ v.status === 'nodata' ? 'нет данных' : v.status === 'invalid' ? 'ошибка настроек' : v.statusText }}</span></td>
-							</template>
-						</tr>
-					</tbody>
-				</table>
-			</template>
-		</div>
-	</dialog>
 
 	<div class="toast" role="status" @focusin="pauseToast" @focusout="resumeToast"><template v-if="toast">
 		<span>{{ toast.text }}</span>

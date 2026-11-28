@@ -112,7 +112,11 @@ createApp({
 		sessionExpired: false,
 		upload: { busy: false, name: '', error: '', labelChanges: [] },
 		pdf: { busy: '', error: '' },
-		values: { sample: null, rows: [], error: '', loading: false, previous: null, compareMissing: false },
+		// карточки проб: раскрытые строки, их значения по строке Excel, открытая правка заключения или сравнения
+		openRows: new Set(),
+		cardValues: {},
+		cardsKey: '',
+		editing: { row: null, part: '' },
 		compare: { uploadId: '', samples: [], loading: false, error: '' },
 		filter: { query: '', kind: 'all' },
 		filterOptions: FILTER_OPTIONS,
@@ -197,8 +201,14 @@ createApp({
 		labels() {
 			return (this.sampleData && this.sampleData.labels) || {};
 		},
+		allOpen() {
+			return this.visibleSamples.length > 0 && this.visibleSamples.every((s) => this.openRows.has(s.row));
+		},
+		editingSample() {
+			return this.samples.find((s) => s.row === this.editing.row) || null;
+		},
 		compareChoices() {
-			const sample = this.values.sample;
+			const sample = this.editingSample;
 			if (!sample) return [];
 			const client = String(this.sampleFields[sample.mark]?.zakaz4ik ?? '').trim().toLowerCase();
 			const self = String(this.compare.uploadId) === String(this.uploadId);
@@ -273,6 +283,14 @@ createApp({
 		},
 		async loadSamples() {
 			await this.fetchSamples();
+			// другая загрузка или режим — карточки закрываются; та же — раскрытые значения пересчитываются
+			const key = `${this.uploadId}:${this.settingsMode}`;
+			if (key !== this.cardsKey) {
+				this.cardsKey = key;
+				this.openRows = new Set();
+				this.cardValues = {};
+				this.editing = { row: null, part: '' };
+			} else this.loadValuesOf(this.samples.filter((s) => this.openRows.has(s.row)));
 			// счёт двигают загрузка Excel и год в дате отчёта — перечитываем вместе с пробами
 			await this.loadCounter();
 		},
@@ -670,30 +688,6 @@ createApp({
 			}
 		},
 
-		async openValues(sample, event) {
-			this.valuesOpener = event.currentTarget;
-			this.values = { sample, rows: [], error: '', loading: true, previous: null, compareMissing: false };
-			this.compare = { uploadId: this.sampleFields[sample.mark].compareUpload || '', samples: [], loading: false, error: '' };
-			this.$refs.valuesDialog.showModal();
-			if (this.compare.uploadId) this.loadCompareSamples();
-			await this.loadValues();
-		},
-		async loadValues() {
-			const sample = this.values.sample;
-			this.values.loading = true;
-			this.values.error = '';
-			try {
-				if (!(await this.saveNow())) throw new Error('изменения не сохранились (' + this.save.error + ')');
-				const data = await api('GET', `${this.uploadBase}/samples/${sample.row}/values?${this.settingsQuery}`);
-				if (this.values.sample !== sample) return;
-				Object.assign(this.values, { rows: data.values, previous: data.previous, compareMissing: data.compareMissing });
-			} catch (e) {
-				if (e instanceof AuthError) this.sessionExpired = true;
-				this.values.error = 'Не удалось посчитать: ' + e.message;
-			} finally {
-				this.values.loading = false;
-			}
-		},
 		// Пробы загрузки, с которой сравниваем: ★ — тот же заказчик
 		async loadCompareSamples() {
 			const id = this.compare.uploadId;
@@ -712,23 +706,82 @@ createApp({
 		pickCompareUpload(id) {
 			this.compare.uploadId = id;
 			this.compare.samples = [];
-			const fields = this.sampleFields[this.values.sample.mark];
+			const fields = this.sampleFields[this.editingSample.mark];
 			if (fields.compareMark) this.setCompare('');
 			if (id) this.loadCompareSamples();
 		},
-		setCompare(mark) {
-			const sample = this.values.sample;
+		setCompare(mark, sample = this.editingSample) {
 			const fields = this.sampleFields[sample.mark];
 			fields.compareUpload = mark ? String(this.compare.uploadId) : '';
 			fields.compareMark = mark;
 			this.touchSample(sample.mark);
-			this.loadValues();
+			if (this.openRows.has(sample.row)) this.loadValuesOf([sample]);
 		},
-		closeValues() {
-			this.$refs.valuesDialog.close();
+		clearCompare(sample) {
+			this.setCompare('', sample);
+			this.say('Сравнение убрано, ' + sample.mark);
 		},
-		onValuesClose() {
-			this.valuesOpener?.focus();
+		// «1М18.11.2026 Клиент 10 — загрузка Ноябрь.xlsx от 18 нояб.»; загрузки нет — предупреждение
+		compareText(sample) {
+			const fields = this.sampleFields[sample.mark];
+			const upload = this.uploads.find((u) => String(u.id) === String(fields.compareUpload));
+			if (!upload) return `${fields.compareMark} — загрузку удалили, в PDF сравнения не будет`;
+			return `${fields.compareMark} — загрузка ${upload.name} · ${this.formatTime(upload.uploadedAt)}`;
+		},
+		startComment(sample) {
+			this.editing = { row: sample.row, part: 'comment' };
+			nextTick(() => document.getElementById('comment-' + sample.row)?.focus());
+		},
+		startCompare(sample) {
+			this.editing = { row: sample.row, part: 'compare' };
+			this.compare = { uploadId: this.sampleFields[sample.mark].compareUpload || '', samples: [], loading: false, error: '' };
+			if (this.compare.uploadId) this.loadCompareSamples();
+			nextTick(() => document.getElementById('compare-upload-' + sample.row)?.focus());
+		},
+		stopEditing() {
+			const row = this.editing.row;
+			this.editing = { row: null, part: '' };
+			nextTick(() => document.getElementById('card-' + row)?.closest('.sample-card')?.querySelector('.card-line .link-btn')?.focus());
+		},
+		async toggleValues(sample) {
+			if (this.openRows.has(sample.row)) {
+				this.openRows.delete(sample.row);
+				return;
+			}
+			this.openRows.add(sample.row);
+			await this.loadValuesOf([sample]);
+		},
+		async expandAll() {
+			const list = this.visibleSamples.filter((s) => !this.openRows.has(s.row));
+			for (const s of list) this.openRows.add(s.row);
+			await this.loadValuesOf(list);
+			this.say('Раскрыты значения проб: ' + this.visibleSamples.length);
+		},
+		collapseAll() {
+			this.openRows = new Set();
+		},
+		// Значения проб с сервера, не больше трёх запросов разом: «Раскрыть все» на 200 проб не забивает сервер
+		async loadValuesOf(samples) {
+			if (!samples.length) return;
+			if (!(await this.saveNow())) {
+				for (const s of samples) this.cardValues[s.row] = { loading: false, error: 'Изменения не сохранились (' + this.save.error + ')' };
+				return;
+			}
+			const uploadId = this.uploadId, query = this.settingsQuery, queue = [...samples];
+			for (const s of samples) this.cardValues[s.row] = { ...(this.cardValues[s.row] || {}), loading: true, error: '' };
+			const worker = async () => {
+				for (let s = queue.shift(); s; s = queue.shift()) {
+					try {
+						const data = await api('GET', `/api/uploads/${uploadId}/samples/${s.row}/values?${query}`);
+						if (uploadId !== this.uploadId) return;
+						this.cardValues[s.row] = { loading: false, error: '', rows: data.values, previous: data.previous, compareMissing: data.compareMissing };
+					} catch (e) {
+						if (e instanceof AuthError) this.sessionExpired = true;
+						this.cardValues[s.row] = { loading: false, error: 'Не удалось посчитать: ' + e.message };
+					}
+				}
+			};
+			await Promise.all([worker(), worker(), worker()]);
 		},
 
 		onPick(e) {
