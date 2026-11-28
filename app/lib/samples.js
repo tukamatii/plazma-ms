@@ -104,14 +104,17 @@ const cellReader = (workbook, common, sampleRow) => {
 };
 
 // hidden — необязательные элементы без данных: в «нет данных» итога они не попадают
+// Итог пробы и перечень показателей вне нормы для её карточки — тем же расчётом, что PDF
 const countStatuses = (elements, read) => {
 	const counts = { ok: 0, high: 0, low: 0, below: 0, nodata: 0, invalid: 0, hidden: 0 };
+	const outside = [];
 	for (const dia of elements) {
 		if (isSection(dia)) continue;
 		const calc = computeDia(dia, read);
 		counts[hiddenWhenEmpty(dia, calc) ? 'hidden' : calc.status]++;
+		if (calc.status === 'high' || calc.status === 'low') outside.push({ name: dia.name, display: calc.display, unit: dia.unit ?? '', status: calc.status });
 	}
-	return counts;
+	return { counts, outside };
 };
 
 // deleted — row → маркировка удалённых проб; проба скрыта, только если в её строке та же маркировка
@@ -129,7 +132,7 @@ const buildSamples = (workbook, { elements, common }, edits, numbers, deleted) =
 		warning,
 		samples: samples.map((sample) => {
 			const read = cellReader(workbook, common, sample.row);
-			return { ...withEdits(sample, edits, numbers, deleted), counts: countStatuses(elements, read) };
+			return { ...withEdits(sample, edits, numbers, deleted), ...countStatuses(elements, read) };
 		}),
 	};
 };

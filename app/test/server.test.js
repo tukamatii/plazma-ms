@@ -202,8 +202,10 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.deepEqual(body.samples[0], {
 			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
 			comment: '', compareUpload: '', compareMark: '',
-			counts: body.samples[0].counts,
+			counts: body.samples[0].counts, outside: body.samples[0].outside,
 		});
+		// карточка пробы показывает показатели вне нормы без отдельного запроса
+		assert.equal(body.samples[0].outside.length, body.samples[0].counts.high + body.samples[0].counts.low);
 	});
 
 	test('правки проб: валидация и сохранение', async () => {
