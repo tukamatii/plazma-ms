@@ -1,0 +1,11 @@
+/opt/plazma/traefik/logs/access.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        docker kill --signal=USR1 plazma-traefik >/dev/null 2>&1 || true
+    endscript
+}

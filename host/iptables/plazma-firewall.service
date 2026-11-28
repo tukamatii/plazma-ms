@@ -1,0 +1,17 @@
+# /etc/systemd/system/plazma-firewall.service
+# Applies /etc/plazma/rules.v{4,6} to INPUT only; safe to restart while Docker runs.
+[Unit]
+Description=plazma INPUT firewall
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service fail2ban.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/iptables-restore -n /etc/plazma/rules.v4
+ExecStart=/usr/sbin/ip6tables-restore -n /etc/plazma/rules.v6
+
+[Install]
+WantedBy=multi-user.target
