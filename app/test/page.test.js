@@ -128,12 +128,13 @@ test('номер пробы: вид 240-26, повтор у другой мар�
 
 test('пороги: ошибки строки и правила «ошибки в настройках»', () => {
 	const { app } = page(() => ({ json: {} }));
-	const problems = (item) => plain(app.rowProblems({ col: 'E', max: '10', min: '1', factor: '1', digits: '', margin: '0', ...item }).map((p) => p.text));
+	const problems = (item) => plain(app.rowProblems({ col: 'E', max: '10', min: '1', factor: '1', digits: '', ...item }).map((p) => p.text));
 	assert.deepEqual(problems({}), []);
 	assert.deepEqual(problems({ col: '', max: '' }), ['нужен столбец', 'нужен максимум']);
 	assert.deepEqual(problems({ min: '12' }), ['минимум больше максимума']);
 	assert.deepEqual(problems({ min: '' }), []);
-	assert.deepEqual(problems({ margin: '500' }), ['отступ — число от 0 до 300']);
+	// отступа больше нет: старое значение в порогах ни на что не влияет
+	assert.deepEqual(problems({ margin: '500' }), []);
 	assert.deepEqual(problems({ factor: 'abc', digits: '16' }), ['множитель — не число', 'знач. цифр — целое от 1 до 15 или пусто']);
 });
 
