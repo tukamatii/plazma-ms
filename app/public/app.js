@@ -306,21 +306,6 @@ createApp({
 			const editing = this.counter.input !== String(this.counter.next) && year === this.counter.year;
 			Object.assign(this.counter, { year, next }, editing ? {} : { input: String(next), error: '' });
 		},
-		async saveCounter() {
-			const next = reportNumber(this.counter.input);
-			if (!next) {
-				this.counter.error = 'Целое число от 1 до 99999';
-				return;
-			}
-			try {
-				const saved = await api('PUT', '/api/counter', { year: this.counter.year, next });
-				Object.assign(this.counter, saved, { input: String(saved.next), error: '' });
-				this.say(`Следующий номер отчёта ${String(saved.next).padStart(3, '0')}-${String(saved.year).slice(-2)}`);
-			} catch (e) {
-				if (e instanceof AuthError) this.sessionExpired = true;
-				this.counter.error = 'Не сохранено: ' + e.message;
-			}
-		},
 		async renumberSamples() {
 			const first = reportNumber(this.renumber.input);
 			if (!first) {
@@ -398,9 +383,11 @@ createApp({
 			this.updateUrl();
 			await this.loadSamples();
 		},
-		async setSettingsMode(mode) {
+		async setSettingsMode(mode, event) {
 			if (!(await this.saveNow())) {
 				this.showToast('Сначала нужно сохранить правки: ' + this.save.error);
+				// Vue не перерисует радиокнопку: settingsMode не менялся
+				if (event) document.querySelector(`input[name="settings-mode"][value="${this.settingsMode}"]`).checked = true;
 				return;
 			}
 			this.settingsMode = mode;
@@ -426,7 +413,7 @@ createApp({
 			if (upload) upload.sampleCount = count;
 		},
 		// Удаление сразу уходит на сервер; uploadId запоминается, чтобы «Вернуть» сработало,
-		// даже если лаборант уже открыл другую загрузку
+		// даже если специалист уже открыл другую загрузку
 		async deleteSample(sample) {
 			const uploadId = this.uploadId, index = this.samples.indexOf(sample);
 			const label = sample.mark || 'стр. ' + sample.row;
@@ -598,6 +585,14 @@ createApp({
 					} else if (e instanceof AuthError) {
 						this.sessionExpired = true;
 						this.save.error = 'сессия закончилась. Войдите снова в новой вкладке, правки сохранятся';
+					} else if (e.status === 404) {
+						// загрузку удалили в другой вкладке или автоочистка: правкам некуда сохраниться
+						this.dirtyMarks.clear();
+						if (archive) archive.saved = json(archive.common);
+						this.save.state = 'idle';
+						this.save.error = '';
+						this.uploadGone(e.message);
+						return;
 					} else {
 						const delay = RETRY_S[Math.min(this.save.retry, RETRY_S.length - 1)];
 						this.save.retry++;
@@ -758,12 +753,16 @@ createApp({
 				this.upload.error = `«${file.name}» больше 5 МБ. Удалите из книги картинки и лишние листы и загрузите снова`;
 				return;
 			}
+			// номер уходит с файлом, только если его поменяли: иначе сервер берёт счёт как есть,
+			// и устаревшее поле в другом окне не выдаст номера повторно
+			const changed = this.counter.input.trim() !== String(this.counter.next);
 			const first = reportNumber(this.counter.input);
-			if (!first) {
+			if (changed && !first) {
 				this.counter.error = 'Целое число от 1 до 99999';
 				this.upload.error = 'Файл не загружен: первый № отчёта — целое число от 1 до 99999';
 				return;
 			}
+			this.counter.error = '';
 			this.upload.busy = true;
 			this.upload.name = file.name;
 			try {
@@ -771,10 +770,12 @@ createApp({
 				const data = await api('POST', '/api/uploads', new Blob([file], { type: XLSX_TYPE }), {
 					'Content-Type': XLSX_TYPE,
 					'X-File-Name': encodeURIComponent(file.name),
-					'X-First-Number': String(first),
+					...(changed ? { 'X-First-Number': String(first) } : {}),
 				});
 				this.applyUploads(await api('GET', '/api/uploads'));
 				await this.selectUpload(data.upload.id);
+				// счёт ушёл за выданные номера: поле показывает его, а не введённое
+				this.counter.input = String(this.counter.next);
 				this.upload.labelChanges = data.labelChanges || [];
 				this.setTab('history');
 				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`

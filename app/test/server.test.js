@@ -555,6 +555,14 @@ describe('сервер: первый номер при загрузке и пе�
 		assert.deepEqual((await s.json('GET', '/api/counter')).body, { year, next: 240 + marks.length });
 		assert.equal((await samplesOf(archive.id))[0].number, numbered(250));
 
+		// возвращённая проба не может забрать номер, который перенумерация отдала другой
+		const taken = live.find((x) => x.number === removed.number);
+		await s.json('POST', `/api/uploads/${current.id}/samples/${removed.row}/restore`, { body: { mark: removed.mark } });
+		const back = (await samplesOf(current.id)).find((x) => x.row === removed.row);
+		if (taken) assert.equal(back.number, numbered(240 + marks.length));
+		else assert.equal(back.number, removed.number);
+		assert.equal(new Set((await samplesOf(current.id)).map((x) => x.number)).size, marks.length + 1);
+
 		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).body.message, 'Перенумеровать можно только текущую загрузку');
 		assert.equal((await s.json('POST', `/api/uploads/${archive.id}/renumber`, { body: { first: 1 } })).status, 409);
 		assert.equal((await s.json('POST', '/api/uploads/999/renumber', { body: { first: 1 } })).status, 404);

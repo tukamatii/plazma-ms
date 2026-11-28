@@ -271,7 +271,7 @@ const reportBlocks = (doc, arrDia, { rep, read, previous }, x0, width) => {
 	return blocks;
 };
 
-// Таблица «было — стало» к выбранному лаборантом прошлому анализу; строки, где данных нет ни там ни там, не печатаются
+// Таблица «было — стало» к выбранному специалистом прошлому анализу; строки, где данных нет ни там ни там, не печатаются
 const comparisonBlocks = (doc, arrDia, results, previous, x0, width) => {
 	const current = arrDia.map((dia, i) => (isSection(dia) ? { name: dia.name, section: true } : { name: dia.name, cell: cellKey(dia), ...results[i] }));
 	const pairs = pairPrevious(current, previous.values);
@@ -279,31 +279,58 @@ const comparisonBlocks = (doc, arrDia, results, previous, x0, width) => {
 	const rows = arrDia.map((dia, i) => ({ dia, cur: current[i], prev: pairs[i] })).filter(({ cur, prev }) => !cur.section && (measured(cur) || measured(prev)));
 	if (!rows.length) return [];
 
-	const cols = [0.4, 0.18, 0.18, 0.12, 0.12].map((k) => k * width);
+	// в стиле основной таблицы: рамка, разделители столбцов, значения на тех же плашках, что у шкал
+	const ROW = 22;
+	const cols = [0.36, 0.19, 0.19, 0.12, 0.14].map((k) => k * width);
 	const at = (n) => x0 + cols.slice(0, n).reduce((a, b) => a + b, 0);
-	const cells = (y, values, { font = 'regular', colors = [] } = {}) => values.forEach((v, n) => {
-		doc.font(font).fontSize(9).fillColor(colors[n] || COLOR.text).text(fit(doc, v, cols[n] - 8), at(n) + 4, y + 3.5, { lineBreak: false });
-	});
-	const color = (v) => (v && (v.status === 'high' || v.status === 'low') ? COLOR.warn : COLOR.text);
-	const shown = (v) => (!v || v.status === 'invalid' ? '—' : v.status === 'nodata' ? 'нет данных' : v.display);
+	const frame = (y) => {
+		doc.lineWidth(1).strokeColor(COLOR.border).rect(x0, y, width, ROW).stroke();
+		for (let n = 1; n < cols.length; n++) doc.moveTo(at(n), y).lineTo(at(n), y + ROW).stroke();
+	};
+	const left = (y, n, text, { font = 'regular', size = 10, color = COLOR.text } = {}) =>
+		doc.font(font).fontSize(size).fillColor(color).text(fitAt(doc, text, size, cols[n] - 12, font), at(n) + 6, y + (ROW - size) / 2 - 1, { lineBreak: false });
+	const middle = (y, n, text, opts = {}) => centered(doc, fitAt(doc, text, opts.size ?? 10, cols[n] - 8, opts.font), at(n) + cols[n] / 2, y + (ROW - (opts.size ?? 10)) / 2 - 1, opts);
+	// зелёная — в норме или ниже предела определения, жёлтая — вне нормы, как плашки основной таблицы
+	const value = (y, n, v) => {
+		if (!v || v.status === 'invalid') return middle(y, n, '—', { color: COLOR.muted });
+		if (v.status === 'nodata') return middle(y, n, 'нет данных', { size: 9, color: COLOR.muted });
+		const w = cols[n] - 10;
+		doc.image(v.status === 'ok' || v.status === 'below' ? IMG.greenButton : IMG.yellowButton, at(n) + 5, y + 3, { width: w, height: ROW - 6 });
+		middle(y, n, v.display, { font: 'medium', color: COLOR.white });
+	};
 	const date = previous.dateOtb || '—';
-	const title = `Сравнение с прошлым анализом: проба от ${date}, отчёт № ${previous.number || '—'}`;
 
 	const head = {
-		kind: 'compare-head', h: 16, keep: true,
+		kind: 'compare-head', h: ROW, keep: true,
 		draw: (y) => {
-			doc.rect(x0, y, width, 16).fill(COLOR.section);
-			cells(y, ['Показатель', `Ранее (${date})`, 'Сейчас', 'Ед. изм.', 'Изменение'], { font: 'medium' });
+			doc.rect(x0, y, width, ROW).fill(COLOR.section);
+			frame(y);
+			left(y, 0, 'Показатель', { font: 'medium', size: 9 });
+			[`Ранее (${date})`, 'Сейчас', 'Ед. изм.', 'Изменение'].forEach((t, i) => middle(y, i + 1, t, { font: 'medium', size: 9 }));
 		},
 	};
 	return [
-		{ kind: 'compare-title', h: 30, keep: true, draw: (y) => doc.font('bold').fontSize(11).fillColor(COLOR.text).text(fit(doc, title, width), x0, y + 10, { lineBreak: false }) },
+		{
+			kind: 'compare-title', h: 46, keep: true,
+			draw: (y) => {
+				const top = y + 4;
+				doc.rect(x0, top, width, 24).fill(COLOR.section);
+				doc.rect(x0, top, 3, 24).fill(COLOR.amber);
+				doc.font('bold').fontSize(11).fillColor(COLOR.text).text('Сравнение с прошлым анализом', x0 + 10, top + 6, { lineBreak: false });
+				doc.font('regular').fontSize(9).fillColor(COLOR.muted)
+					.text(fit(doc, `Проба от ${date}, отчёт № ${previous.number || '—'}`, width - 10), x0 + 10, top + 29, { lineBreak: false });
+			},
+		},
 		head,
 		...rows.map(({ dia, cur, prev }) => ({
-			kind: 'compare-row', h: 15, continued: head,
+			kind: 'compare-row', h: ROW, continued: head,
 			draw: (y) => {
-				doc.lineWidth(0.5).strokeColor(COLOR.border).moveTo(x0, y + 15).lineTo(x0 + width, y + 15).stroke();
-				cells(y, [plainText(dia.name), shown(prev), shown(cur), dia.unit ?? '', change(prev, cur)], { colors: [COLOR.text, color(prev), color(cur)] });
+				frame(y);
+				left(y, 0, plainText(dia.name));
+				value(y, 1, prev);
+				value(y, 2, cur);
+				middle(y, 3, dia.unit ?? '');
+				middle(y, 4, change(prev, cur), { font: 'medium' });
 			},
 		})),
 	];
