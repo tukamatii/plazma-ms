@@ -175,10 +175,10 @@
 						<button class="btn" type="button" :disabled="!includedCount" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="downloadZip">
 							{{ pdf.busy === 'zip' ? 'Собираю ZIP…' : 'Скачать ZIP (' + includedCount + ')' }}
 						</button>
-						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для выгрузки' }}</span>
+						<span class="hint">{{ includedCount ? 'Отмечено ' + includedCount + ' из ' + samples.length : 'Отметьте пробы для общего PDF и ZIP' }}</span>
 					</div>
 					<p class="check" v-if="checks.length">
-						<span>Перед выгрузкой:</span>
+						<span>Перед скачиванием:</span>
 						<button v-for="c in checks" :key="c.kind" class="link-btn" type="button" @click="filter.kind = c.kind">{{ c.text }}</button>
 					</p>
 					<p class="error" v-if="pdf.error" role="alert">{{ pdf.error }}</p>
@@ -196,7 +196,7 @@
 					</div>
 					<div class="cards-bar" v-if="samples.length">
 						<label class="check-all"><input type="checkbox" :checked="allIncluded" @change="toggleAll">
-							{{ visibleSamples.length === samples.length ? 'Отметить все для выгрузки' : 'Отметить показанные для выгрузки' }}</label>
+							{{ visibleSamples.length === samples.length ? 'Отметить все для общего PDF и ZIP' : 'Отметить показанные для общего PDF и ZIP' }}</label>
 						<button class="btn btn-ghost" type="button" v-if="visibleSamples.length" @click="allOpen ? collapseAll() : expandAll()">
 							{{ allOpen ? 'Свернуть все значения' : 'Раскрыть все значения' }}</button>
 					</div>
@@ -204,7 +204,7 @@
 					<div class="cards" v-if="samples.length">
 						<article v-for="s in visibleSamples" :key="s.row" class="sample-card" :class="{ 'is-off': !sampleFields[s.mark].include }" :aria-labelledby="'card-' + s.row">
 							<div class="card-head">
-								<input type="checkbox" v-model="sampleFields[s.mark].include" @change="touchSample(s.mark)" :disabled="!s.mark" :aria-label="'В выгрузку: ' + (s.mark || 'стр. ' + s.row)">
+								<input type="checkbox" v-model="sampleFields[s.mark].include" @change="touchSample(s.mark)" :disabled="!s.mark" :aria-label="'В общий PDF и ZIP: ' + (s.mark || 'стр. ' + s.row)">
 								<h3 :id="'card-' + s.row"><span class="mono">{{ s.mark || '—' }}</span> <span class="row-no">стр. {{ s.row }}</span></h3>
 								<span class="mono card-number" v-if="sampleFields[s.mark].number">№ {{ sampleFields[s.mark].number }}</span>
 								<button v-if="s.outside.length" class="chip chip-btn is-warn" type="button" :aria-expanded="outsideOpen.has(s.row) ? 'true' : 'false'" :aria-controls="'outside-' + s.row"
@@ -323,7 +323,7 @@
 								<button class="btn btn-ghost" type="button" :id="'restore-' + s.row" @click="restoreSample(s)" :aria-label="'Вернуть пробу ' + (s.mark || 'стр. ' + s.row)">Вернуть</button>
 							</li>
 						</ul>
-						<p class="hint" v-show="showDeleted">Удалённые пробы не попадают в выгрузки. Удаление действует только в этой загрузке.</p>
+						<p class="hint" v-show="showDeleted">Удалённые пробы не попадают в PDF и ZIP. Удаление действует только в этой загрузке.</p>
 					</div>
 				</section>
 			</div>

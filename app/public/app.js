@@ -39,7 +39,7 @@ const DATE = /^(\d{2})\.(\d{2})\.(\d{4})$/;
 const MAX_IMPORT_BYTES = 1024 * 1024;
 const FILTER_OPTIONS = {
 	all: 'все пробы',
-	included: 'отмеченные для выгрузки',
+	included: 'отмеченные для PDF и ZIP',
 	out: 'вне нормы',
 	noVolume: 'без объёма',
 	nodata: 'с «нет данных»',

@@ -302,7 +302,7 @@ describe('сервер: вход, защита, настройки, пробы, 
 		for (const kind of ['pdf', 'zip']) {
 			const res = await s.request('GET', `/api/uploads/${first.id}/${kind}`);
 			assert.equal(res.status, 409, kind);
-			assert.equal(await res.text(), 'Ни одна проба не отмечена для выгрузки.');
+			assert.equal(await res.text(), 'Ни одна проба не отмечена для общего PDF и ZIP.');
 		}
 	});
 
