@@ -1,24 +1,67 @@
 #!/usr/bin/env bash
+# ./deploy.sh [prod|dev|dev-stop|dev-data] [host]
+#   prod      — выкладка в /opt/plazma (по умолчанию)
+#   dev       — выкладка и запуск dev-стенда в /opt/plazma-dev
+#   dev-stop  — остановить dev-стенд (контейнер удаляется, данные остаются)
+#   dev-data  — остановить dev и заменить его данные копией прод-данных
 set -euo pipefail
 
-HOST="${1:-plazma}"
-DIR="/opt/plazma"
+TARGET="${1:-prod}"
+HOST="${2:-plazma}"
+PROD_DIR="/opt/plazma"
+DEV_DIR="/opt/plazma-dev"
+DEV_COMPOSE="docker compose -p plazma-dev -f docker-compose.dev.yml"
 
 cd "$(dirname "$0")"
 
-if [ ! -f .env ]; then
-    echo "Нет .env — скопируйте и заполните: cp .env.example .env" >&2
-    exit 1
-fi
+# data/ и сертификаты живут только на сервере; спеки и настройки агента туда не нужны
+sync_to() {
+    rsync -az --delete \
+        --exclude='.git' \
+        --exclude='node_modules/' \
+        --exclude='data/' \
+        --exclude='traefik/acme/' \
+        --exclude='traefik/logs/' \
+        --exclude='.claude/' \
+        --exclude='.specify/' \
+        --exclude='specs/' \
+        --exclude='.plans/' \
+        --exclude='.env' \
+        --exclude='.env.dev' \
+        ./ "$HOST:$1/"
+}
 
-# data/ и сертификаты живут только на сервере
-rsync -az --delete \
-    --exclude='.git' \
-    --exclude='node_modules/' \
-    --exclude='data/' \
-    --exclude='traefik/acme/' \
-    --exclude='traefik/logs/' \
-    ./ "$HOST:$DIR/"
-
-ssh "$HOST" "cd $DIR && chmod 600 .env && \
-    docker compose up -d --build --remove-orphans && docker compose ps && docker compose logs --tail=20 plazma"
+case "$TARGET" in
+    prod)
+        if [ ! -f .env ]; then
+            echo "Нет .env — скопируйте и заполните: cp .env.example .env" >&2
+            exit 1
+        fi
+        sync_to "$PROD_DIR"
+        scp -q .env "$HOST:$PROD_DIR/.env"
+        ssh "$HOST" "cd $PROD_DIR && chmod 600 .env && \
+            docker compose up -d --build --remove-orphans && docker compose ps && docker compose logs --tail=20 plazma"
+        ;;
+    dev)
+        if [ ! -f .env.dev ]; then
+            echo "Нет .env.dev — скопируйте и заполните: cp .env.dev.example .env.dev" >&2
+            exit 1
+        fi
+        sync_to "$DEV_DIR"
+        scp -q .env.dev "$HOST:$DEV_DIR/.env"
+        ssh "$HOST" "cd $DEV_DIR && chmod 600 .env && \
+            $DEV_COMPOSE up -d --build && $DEV_COMPOSE ps && $DEV_COMPOSE logs --tail=20 plazma-dev"
+        ;;
+    dev-stop)
+        ssh "$HOST" "cd $DEV_DIR && $DEV_COMPOSE down"
+        ;;
+    dev-data)
+        # копия идёт под sudo: data/ прода принадлежит uid 1000 контейнера
+        ssh -t "$HOST" "cd $DEV_DIR && $DEV_COMPOSE down && \
+            sudo rsync -a --delete $PROD_DIR/data/ $DEV_DIR/data/ && sudo chown -R 1000:1000 $DEV_DIR/data"
+        ;;
+    *)
+        echo "Неизвестная цель: $TARGET (prod | dev | dev-stop | dev-data)" >&2
+        exit 1
+        ;;
+esac

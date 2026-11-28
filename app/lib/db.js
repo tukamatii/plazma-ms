@@ -1,0 +1,272 @@
+// Хранилище на встроенном SQLite: настройки (элементы и общие поля), загрузки Excel с историей
+// и правки проб. Файл один — data/plazma.db; бэкап снимает его копию через bin/snapshot.js.
+
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('fs');
+const path = require('path');
+
+const SCHEMA_VERSION = 1;
+const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin'];
+const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow'];
+const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
+const MAX_ELEMENTS = 500;
+const MAX_TEXT = 500;
+
+class ConflictError extends Error {
+	constructor(part) {
+		super(`${part} changed by another tab`);
+		this.part = part;
+	}
+}
+
+const text = (v) => (v == null ? '' : String(v).slice(0, MAX_TEXT));
+const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, text(obj[f])]));
+const cleanElements = (list) => list.slice(0, MAX_ELEMENTS).map((d) => pick(d, ELEMENT_FIELDS));
+const cleanName = (name) => String(name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || 'upload.xlsx';
+const toBuffer = (blob) => Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength);
+
+const SCHEMA = `
+	CREATE TABLE settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		rev INTEGER NOT NULL
+	);
+	CREATE TABLE uploads (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		uploaded_at TEXT NOT NULL,
+		size INTEGER NOT NULL,
+		xlsx BLOB NOT NULL,
+		snapshot TEXT
+	);
+	CREATE TABLE sample_edits (
+		upload_id INTEGER NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+		mark TEXT NOT NULL,
+		number TEXT,
+		zakaz4ik TEXT,
+		dateOtb TEXT,
+		obem TEXT,
+		skip INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (upload_id, mark)
+	);
+`;
+
+const openDatabase = (file) => {
+	const db = new DatabaseSync(file);
+	// auto_vacuum действует, только если задан до создания таблиц
+	db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+	const version = db.prepare('PRAGMA user_version').get().user_version;
+	if (version === 0) db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
+	else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
+	return db;
+};
+
+// Нет файла — fallback; битый файл — ошибка, иначе пустые настройки тихо заменят настоящие
+const readJson = (file, fallback) => {
+	try {
+		return JSON.parse(fs.readFileSync(file, 'utf8'));
+	} catch (e) {
+		if (e.code === 'ENOENT') return fallback;
+		throw new Error(`${file}: ${e.message}`);
+	}
+};
+
+// Перенос данных 2.0.0 (dia.json, rep.json, upload.xlsx) в новую базу. База собирается во
+// временном файле и появляется под настоящим именем целиком; старые файлы остаются как есть
+const migrateFromJson = (file, { dataDir, defaultsDir }) => {
+	const tmp = file + '.tmp';
+	fs.rmSync(tmp, { force: true });
+	const source = (name) => {
+		const fromData = readJson(path.join(dataDir, name), null);
+		return fromData ?? readJson(path.join(defaultsDir, name), null);
+	};
+	const elements = source('dia.json');
+	const rep = source('rep.json');
+	if (!Array.isArray(elements) || rep === null || typeof rep !== 'object') throw new Error('dia.json или rep.json: неверный формат');
+
+	const db = openDatabase(tmp);
+	try {
+		const insertSetting = db.prepare('INSERT INTO settings (key, value, rev) VALUES (?, ?, 1)');
+		insertSetting.run('elements', JSON.stringify(cleanElements(elements)));
+		insertSetting.run('common', JSON.stringify(pick(rep, COMMON_FIELDS)));
+		const xlsxFile = path.join(dataDir, 'upload.xlsx');
+		if (fs.existsSync(xlsxFile)) {
+			const xlsx = fs.readFileSync(xlsxFile);
+			const meta = readJson(path.join(dataDir, 'upload.json'), {});
+			const uploadedAt = meta.uploadedAt || fs.statSync(xlsxFile).mtime.toISOString();
+			db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx) VALUES (?, ?, ?, ?)')
+				.run(cleanName(meta.name), uploadedAt, xlsx.length, xlsx);
+		}
+	} finally {
+		db.close();
+	}
+	fs.renameSync(tmp, file);
+};
+
+const openStore = ({ dataDir, defaultsDir }) => {
+	const file = path.join(dataDir, 'plazma.db');
+	if (!fs.existsSync(file)) migrateFromJson(file, { dataDir, defaultsDir });
+	const db = openDatabase(file);
+
+	const transaction = (fn) => {
+		db.exec('BEGIN IMMEDIATE');
+		try {
+			const result = fn();
+			db.exec('COMMIT');
+			return result;
+		} catch (e) {
+			db.exec('ROLLBACK');
+			throw e;
+		}
+	};
+
+	const readSetting = (key) => {
+		const row = db.prepare('SELECT value, rev FROM settings WHERE key = ?').get(key);
+		if (!row) throw new Error(`plazma.db: нет настройки ${key}`);
+		return { value: JSON.parse(row.value), rev: row.rev };
+	};
+	const writeSetting = (key, value, rev) => {
+		if (readSetting(key).rev !== rev) throw new ConflictError(key);
+		db.prepare('UPDATE settings SET value = ?, rev = rev + 1 WHERE key = ?').run(JSON.stringify(value), key);
+		return rev + 1;
+	};
+
+	const getSettings = () => {
+		const common = readSetting('common'), elements = readSetting('elements');
+		return { common: common.value, commonRev: common.rev, elements: elements.value, elementsRev: elements.rev };
+	};
+
+	// Пишутся только переданные части; если хоть одна устарела, не пишется ничего
+	const saveSettings = ({ common, commonRev, elements, elementsRev }) => transaction(() => {
+		const revs = { commonRev: readSetting('common').rev, elementsRev: readSetting('elements').rev };
+		if (common) revs.commonRev = writeSetting('common', pick(common, COMMON_FIELDS), commonRev);
+		if (elements) revs.elementsRev = writeSetting('elements', cleanElements(elements), elementsRev);
+		return revs;
+	});
+
+	const META_COLUMNS = 'id, name, uploaded_at, size, snapshot IS NOT NULL AS has_snapshot';
+	const uploadMeta = (row, currentId) => ({
+		id: row.id,
+		name: row.name,
+		uploadedAt: row.uploaded_at,
+		size: row.size,
+		current: row.id === currentId,
+		hasSnapshot: row.has_snapshot === 1,
+	});
+	const currentUploadId = () => db.prepare('SELECT max(id) AS id FROM uploads').get().id ?? null;
+
+	const listUploads = () => {
+		const current = currentUploadId();
+		return db.prepare(`SELECT ${META_COLUMNS} FROM uploads ORDER BY id DESC`).all().map((r) => uploadMeta(r, current));
+	};
+
+	const getUploadMeta = (id) => {
+		const row = db.prepare(`SELECT ${META_COLUMNS} FROM uploads WHERE id = ?`).get(id);
+		return row ? uploadMeta(row, currentUploadId()) : null;
+	};
+
+	const getUploadXlsx = (id) => {
+		const row = db.prepare('SELECT xlsx FROM uploads WHERE id = ?').get(id);
+		return row ? toBuffer(row.xlsx) : null;
+	};
+
+	// marks — маркировки проб нового файла: их правки переезжают из предыдущей загрузки.
+	// Предыдущая загрузка замораживает живые настройки: с ними уходили её отчёты
+	const addUpload = ({ name, xlsx, marks = [] }) => transaction(() => {
+		const previous = currentUploadId();
+		const uploadedAt = new Date().toISOString();
+		const { lastInsertRowid } = db.prepare('INSERT INTO uploads (name, uploaded_at, size, xlsx) VALUES (?, ?, ?, ?)')
+			.run(cleanName(name), uploadedAt, xlsx.length, xlsx);
+		const id = Number(lastInsertRowid);
+		if (previous) {
+			const { elements, common } = getSettings();
+			db.prepare('UPDATE uploads SET snapshot = ? WHERE id = ?').run(JSON.stringify({ elements, common }), previous);
+			db.prepare(`INSERT INTO sample_edits (upload_id, mark, number, zakaz4ik, dateOtb, obem, skip)
+				SELECT ?, mark, number, zakaz4ik, dateOtb, obem, skip FROM sample_edits
+				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
+		}
+		return uploadMeta({ id, name: cleanName(name), uploaded_at: uploadedAt, size: xlsx.length, has_snapshot: 0 }, id);
+	});
+
+	// mode: 'snapshot' — снимок архивной загрузки, 'current' — живые настройки.
+	// У текущей загрузки снимка нет, для неё всегда живые ('live')
+	const settingsFor = (uploadId, mode = 'snapshot') => {
+		const live = getSettings();
+		const row = db.prepare('SELECT snapshot FROM uploads WHERE id = ?').get(uploadId);
+		if (!row || row.snapshot === null) return { elements: live.elements, common: live.common, mode: 'live' };
+		if (mode === 'current') return { elements: live.elements, common: live.common, mode: 'current' };
+		const snapshot = JSON.parse(row.snapshot);
+		return { elements: snapshot.elements, common: snapshot.common, mode: 'snapshot' };
+	};
+
+	const deleteUpload = (id) => {
+		const deleted = transaction(() => {
+			if (id === currentUploadId()) throw new ConflictError('current');
+			return db.prepare('DELETE FROM uploads WHERE id = ?').run(id).changes > 0;
+		});
+		if (deleted) db.exec('PRAGMA incremental_vacuum');
+		return deleted;
+	};
+
+	const getEdits = (uploadId) => {
+		const edits = new Map();
+		for (const row of db.prepare('SELECT * FROM sample_edits WHERE upload_id = ?').all(uploadId)) {
+			edits.set(row.mark, { ...Object.fromEntries(EDIT_FIELDS.map((f) => [f, row[f]])), skip: row.skip === 1 });
+		}
+		return edits;
+	};
+
+	// edit: { mark, number, zakaz4ik, dateOtb, obem, skip }; null в поле — значение по умолчанию.
+	// Правка без отличий от умолчаний удаляется, чтобы не копилась
+	const saveEdits = (uploadId, edits) => transaction(() => {
+		const upsert = db.prepare(`INSERT INTO sample_edits (upload_id, mark, number, zakaz4ik, dateOtb, obem, skip)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (upload_id, mark) DO UPDATE SET number = excluded.number, zakaz4ik = excluded.zakaz4ik,
+				dateOtb = excluded.dateOtb, obem = excluded.obem, skip = excluded.skip`);
+		const remove = db.prepare('DELETE FROM sample_edits WHERE upload_id = ? AND mark = ?');
+		for (const edit of edits) {
+			const values = EDIT_FIELDS.map((f) => (edit[f] == null ? null : text(edit[f])));
+			if (values.every((v) => v === null) && !edit.skip) remove.run(uploadId, edit.mark);
+			else upsert.run(uploadId, edit.mark, ...values, edit.skip ? 1 : 0);
+		}
+	});
+
+	// Последняя загрузка не удаляется никогда: без неё нечего показывать
+	const prune = ({ keepDays, keepMb, now = Date.now() }) => {
+		const removed = transaction(() => {
+			const current = currentUploadId();
+			if (current === null) return 0;
+			const cutoff = new Date(now - keepDays * 24 * 3600 * 1000).toISOString();
+			let count = db.prepare('DELETE FROM uploads WHERE id <> ? AND uploaded_at < ?').run(current, cutoff).changes;
+			let total = 0;
+			const remove = db.prepare('DELETE FROM uploads WHERE id = ?');
+			for (const row of db.prepare('SELECT id, size FROM uploads ORDER BY id DESC').all()) {
+				total += row.size;
+				if (row.id !== current && total > keepMb * 1024 * 1024) count += remove.run(row.id).changes;
+			}
+			return count;
+		});
+		if (removed) db.exec('PRAGMA incremental_vacuum');
+		return removed;
+	};
+
+	return {
+		db,
+		getSettings,
+		saveSettings,
+		listUploads,
+		getUploadMeta,
+		getUploadXlsx,
+		addUpload,
+		settingsFor,
+		deleteUpload,
+		currentUploadId,
+		getEdits,
+		saveEdits,
+		prune,
+		check: () => db.prepare('SELECT 1 AS ok').get().ok === 1,
+		close: () => db.close(),
+	};
+};
+
+module.exports = { openStore, ConflictError, COMMON_FIELDS, ELEMENT_FIELDS, EDIT_FIELDS };

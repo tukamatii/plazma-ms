@@ -6,7 +6,7 @@ const RETRY_S = [5, 15, 30];
 const TOAST_MS = 7000;
 let nextId = 1;
 
-// В файле настроек и в PDF формулы записаны тегами: SO<sub>4</sub><sup>2-</sup>.
+// В настройках и в PDF формулы записаны тегами: SO<sub>4</sub><sup>2-</sup>.
 // В полях ввода показываем их символами SO₄²⁻ и при сохранении превращаем обратно в теги.
 const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋' };
 const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻' };
@@ -20,10 +20,17 @@ const charsToTags = (name) => String(name ?? '')
 
 const withId = (row) => ({ ...row, name: tagsToChars(row.name), _id: nextId++ });
 const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) });
-const today = () => new Date().toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const json = (v) => JSON.stringify(v);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
+const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include'];
+const WARNINGS = {
+	'bad-template': 'Строка-шаблон должна быть номером строки, например 4.',
+	'sheet-missing': 'В файле нет листа «{sheet}». Проверьте лист в шаге 1.',
+	'too-many': 'В файле больше 200 проб — показаны первые 200.',
+};
 
 class AuthError extends Error {}
+class ConflictError extends Error {}
 
 async function api(method, url, body, headers = {}) {
 	let res;
@@ -38,23 +45,39 @@ async function api(method, url, body, headers = {}) {
 	}
 	if (res.status === 401) throw new AuthError('сессия закончилась');
 	const data = res.status === 204 ? null : await res.json().catch(() => null);
-	if (!res.ok) throw new Error((data && data.message) || `ошибка сервера (${res.status})`);
+	if (res.status === 409) throw new ConflictError((data && data.message) || 'конфликт');
+	if (!res.ok) throw Object.assign(new Error((data && data.message) || `ошибка сервера (${res.status})`), { status: res.status });
 	return data;
 }
+
+const fileNameFrom = (res, fallback) => {
+	const m = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') || '');
+	return m ? decodeURIComponent(m[1]) : fallback;
+};
 
 createApp({
 	data: () => ({
 		loaded: false,
-		rep: {},
+		tab: location.hash === '#elements' ? 'elements' : 'samples',
+		common: {},
+		commonRev: 0,
 		arrDiagram: [],
-		excel: null,
-		preview: null,
-		previewIds: [],
-		// unsaved: правки есть, но автосохранение не запланировано (например, сегодняшняя дата при открытии)
-		save: { state: 'idle', error: '', version: 0, timer: null, pending: null, queued: false, retry: 0, unsaved: false },
+		elementsRev: 0,
+		// то, что лежит на сервере: по разнице с ним видно, что сохранять
+		saved: { common: '', elements: '' },
+		uploads: [],
+		keep: { keepDays: 0, keepMb: 0 },
+		uploadId: null,
+		settingsMode: 'snapshot',
+		sampleData: null,
+		// правки проб текущей загрузки по маркировке; dirtyMarks — ещё не сохранённые
+		sampleFields: {},
+		dirtyMarks: new Set(),
+		save: { state: 'idle', error: '', timer: null, pending: null, queued: false, retry: 0, conflict: false },
 		sessionExpired: false,
 		upload: { busy: false, name: '', error: '' },
-		pdf: { busy: false, error: '' },
+		pdf: { busy: '', error: '' },
+		values: { sample: null, rows: [], error: '', loading: false },
 		dropOver: false,
 		drag: { from: null, over: null },
 		newName: '',
@@ -66,32 +89,55 @@ createApp({
 		saveText() {
 			return { idle: '', saving: 'Сохраняю…', saved: 'Все изменения сохранены', error: 'Не сохранено: ' + this.save.error }[this.save.state];
 		},
-		counts() {
-			const c = { ok: 0, high: 0, low: 0, below: 0, nodata: 0, invalid: 0 };
-			for (const row of (this.preview && this.preview.rows) || []) c[row.status || 'invalid']++;
-			return c;
+		elementsJson() {
+			return json(this.arrDiagram.map(withoutId));
 		},
-		previewById() {
-			const map = new Map();
-			if (this.preview) this.previewIds.forEach((id, i) => map.set(id, this.preview.rows[i]));
-			return map;
+		dirtySettings() {
+			return json(this.common) !== this.saved.common || this.elementsJson !== this.saved.elements;
 		},
 		dirty() {
-			return this.save.unsaved || !!this.save.timer || !!this.save.pending || this.save.state === 'error';
+			return this.dirtySettings || this.dirtyMarks.size > 0 || !!this.save.timer || !!this.save.pending || this.save.state === 'error';
+		},
+		samples() {
+			return this.sampleData ? this.sampleData.samples : [];
+		},
+		selectedUpload() {
+			return this.uploads.find((u) => u.id === this.uploadId) || null;
+		},
+		isArchive() {
+			return !!this.selectedUpload && !this.selectedUpload.current;
+		},
+		includedCount() {
+			return this.samples.filter((s) => this.sampleFields[s.mark] && this.sampleFields[s.mark].include).length;
+		},
+		allIncluded() {
+			return this.samples.length > 0 && this.includedCount === this.samples.length;
+		},
+		warningText() {
+			const w = this.sampleData && this.sampleData.warning;
+			return w ? WARNINGS[w].replace('{sheet}', this.common.markPage) : '';
+		},
+		uploadBase() {
+			return `/api/uploads/${this.uploadId}`;
+		},
+		settingsQuery() {
+			return 'settings=' + this.settingsMode;
 		},
 	},
 
 	async mounted() {
 		try {
-			const state = await api('GET', '/api/state');
-			this.rep = { ...state.rep, date: today() };
-			this.save.unsaved = this.rep.date !== state.rep.date;
-			this.arrDiagram = state.arrDiagram.map(withId);
-			this.excel = state.excel;
-			this.setPreview(state.preview);
+			const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+			this.applySettings(settings);
+			this.applyUploads(uploads);
+			const params = new URLSearchParams(location.search);
+			const wanted = Number(params.get('upload'));
+			this.uploadId = (this.uploads.find((u) => u.id === wanted) || this.uploads[0] || {}).id ?? null;
+			this.settingsMode = params.get('settings') === 'current' ? 'current' : 'snapshot';
+			await this.loadSamples();
 			this.loaded = true;
 			await nextTick();
-			this.$watch(() => [this.rep, this.arrDiagram], () => this.scheduleSave(), { deep: true });
+			this.$watch(() => [json(this.common), this.elementsJson], () => this.dirtySettings && this.scheduleSave());
 		} catch (e) {
 			if (e instanceof AuthError) return location.replace('/login');
 			this.save.state = 'error';
@@ -103,6 +149,9 @@ createApp({
 			e.returnValue = '';
 		});
 		window.addEventListener('online', () => this.save.state === 'error' && this.flushSave());
+		// вкладка, к которой вернулись, перечитывает то, что могли поменять в другой
+		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+		window.addEventListener('hashchange', () => (this.tab = location.hash === '#elements' ? 'elements' : 'samples'));
 		// файл, брошенный мимо зоны загрузки, браузер иначе откроет вместо страницы
 		const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
 		window.addEventListener('dragover', (e) => isFileDrag(e) && e.preventDefault());
@@ -113,13 +162,106 @@ createApp({
 	},
 
 	methods: {
-		setPreview(preview, ids) {
-			this.preview = preview;
-			this.previewIds = ids || this.arrDiagram.map((r) => r._id);
+		applySettings(s) {
+			this.common = s.common;
+			this.commonRev = s.commonRev;
+			this.arrDiagram = s.elements.map(withId);
+			this.elementsRev = s.elementsRev;
+			this.saved.common = json(this.common);
+			this.saved.elements = this.elementsJson;
 		},
-		rowPreview(index) {
-			return this.previewById.get(this.arrDiagram[index]._id) || null;
+		applyUploads(data) {
+			this.uploads = data.uploads;
+			this.keep = { keepDays: data.keepDays, keepMb: data.keepMb };
 		},
+		async loadSamples() {
+			const id = this.uploadId;
+			if (!id) {
+				this.sampleData = null;
+				return;
+			}
+			let data;
+			try {
+				data = await api('GET', `/api/uploads/${id}/samples?${this.settingsQuery}`);
+			} catch (e) {
+				if (e.status === 404) return this.uploadGone(e.message);
+				throw e;
+			}
+			if (id !== this.uploadId) return;
+			for (const s of data.samples) {
+				if (!this.dirtyMarks.has(s.mark)) this.sampleFields[s.mark] = Object.fromEntries(SAMPLE_FIELDS.map((f) => [f, s[f]]));
+			}
+			this.sampleData = data;
+		},
+		async uploadGone(message) {
+			this.showToast(message);
+			this.applyUploads(await api('GET', '/api/uploads'));
+			this.uploadId = this.uploads.length ? this.uploads[0].id : null;
+			this.settingsMode = 'snapshot';
+			this.updateUrl();
+			await this.loadSamples();
+		},
+		async refresh() {
+			if (!this.loaded || this.dirty) return;
+			try {
+				const [settings, uploads] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/uploads')]);
+				if (this.dirty) return;
+				if (settings.commonRev !== this.commonRev || settings.elementsRev !== this.elementsRev) this.applySettings(settings);
+				this.applyUploads(uploads);
+				if (!this.selectedUpload) return this.uploadGone('Открытую загрузку удалили. Открыта последняя');
+				await this.loadSamples();
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+			}
+		},
+		updateUrl() {
+			const params = new URLSearchParams();
+			if (this.isArchive) params.set('upload', this.uploadId);
+			if (this.isArchive && this.settingsMode === 'current') params.set('settings', 'current');
+			const query = params.toString();
+			history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + (this.tab === 'elements' ? '#elements' : ''));
+		},
+		setTab(tab) {
+			this.tab = tab;
+			this.updateUrl();
+		},
+		switchTab(dir) {
+			const tabs = ['samples', 'elements'];
+			const next = tabs[(tabs.indexOf(this.tab) + dir + tabs.length) % tabs.length];
+			this.setTab(next);
+			nextTick(() => this.$refs['tab-' + next]?.focus());
+		},
+		async selectUpload(id) {
+			if (!(await this.saveNow())) {
+				this.showToast('Сначала нужно сохранить правки: ' + this.save.error);
+				return;
+			}
+			this.uploadId = id;
+			this.settingsMode = 'snapshot';
+			this.sampleFields = {};
+			this.sampleData = null;
+			this.updateUrl();
+			await this.loadSamples();
+		},
+		async setSettingsMode(mode) {
+			this.settingsMode = mode;
+			this.updateUrl();
+			await this.loadSamples();
+		},
+		async deleteUpload() {
+			const upload = this.selectedUpload;
+			if (!upload || !confirm(`Удалить загрузку «${upload.name}» вместе с правками её проб?`)) return;
+			try {
+				await api('DELETE', `/api/uploads/${upload.id}`);
+				this.applyUploads(await api('GET', '/api/uploads'));
+				this.say(`Загрузка ${upload.name} удалена`);
+				await this.selectUpload(this.uploads[0].id);
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.showToast('Не удалено: ' + e.message);
+			}
+		},
+
 		chipKind(status) {
 			return { ok: 'ok', high: 'warn', low: 'warn', below: 'quiet', nodata: 'empty' }[status] || 'bad';
 		},
@@ -129,6 +271,9 @@ createApp({
 		plain(name) {
 			return String(name || '').replace(/<[^>]*>/g, '') || 'элемент';
 		},
+		plainName(name) {
+			return tagsToChars(name).replace(/<[^>]*>/g, '');
+		},
 		formatTime(iso) {
 			return new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 		},
@@ -137,27 +282,62 @@ createApp({
 			nextTick(() => (this.announce = text));
 		},
 
+		touchSample(mark) {
+			this.dirtyMarks.add(mark);
+			this.scheduleSave();
+		},
+		toggleAll() {
+			const include = !this.allIncluded;
+			for (const s of this.samples) {
+				this.sampleFields[s.mark].include = include;
+				this.dirtyMarks.add(s.mark);
+			}
+			this.scheduleSave();
+		},
+
 		scheduleSave() {
+			if (this.save.conflict) return;
 			if (this.save.state !== 'error') this.save.state = 'saving';
 			clearTimeout(this.save.timer);
 			this.save.timer = setTimeout(() => this.flushSave(), SAVE_DELAY_MS);
 		},
-		// Один запрос за раз; правки, сделанные во время запроса, уходят следующим
+		// Один запрос за раз; уходит только изменённое. Правки, сделанные во время запроса, уходят следующим
 		async flushSave() {
 			clearTimeout(this.save.timer);
 			this.save.timer = null;
+			if (this.save.conflict) return;
 			if (this.save.pending) {
 				this.save.queued = true;
 				return this.save.pending;
 			}
-			const ids = this.arrDiagram.map((r) => r._id);
-			const body = { rep: this.rep, arrDiagram: this.arrDiagram.map(withoutId) };
-			this.save.unsaved = false;
+			const commonJson = json(this.common), elementsJson = this.elementsJson;
+			const body = {};
+			if (commonJson !== this.saved.common) Object.assign(body, { common: JSON.parse(commonJson), commonRev: this.commonRev });
+			if (elementsJson !== this.saved.elements) Object.assign(body, { elements: JSON.parse(elementsJson), elementsRev: this.elementsRev });
+			const sent = new Map([...this.dirtyMarks].map((mark) => [mark, json(this.sampleFields[mark])]));
+			const uploadId = this.uploadId;
+			if (!body.common && !body.elements && !sent.size) {
+				if (this.save.state === 'saving') this.save.state = 'saved';
+				return;
+			}
 			this.save.state = 'saving';
-			this.save.pending = api('PUT', '/api/settings', body)
-				.then((data) => {
-					this.setPreview(data.preview, ids);
-					this.save.version++;
+			this.save.pending = (async () => {
+				if (body.common || body.elements) {
+					const revs = await api('PUT', '/api/settings', body);
+					this.commonRev = revs.commonRev;
+					this.elementsRev = revs.elementsRev;
+					if (body.common) this.saved.common = commonJson;
+					if (body.elements) this.saved.elements = elementsJson;
+				}
+				if (sent.size) {
+					const edits = [...sent.keys()].map((mark) => ({ mark, ...this.sampleFields[mark] }));
+					await api('PATCH', `/api/uploads/${uploadId}/samples`, { edits });
+					for (const [mark, sentJson] of sent) if (json(this.sampleFields[mark]) === sentJson) this.dirtyMarks.delete(mark);
+				}
+				// пороги и поиск проб меняют список и итоги
+				if (body.common || body.elements) await this.loadSamples();
+			})()
+				.then(() => {
 					this.save.retry = 0;
 					this.sessionExpired = false;
 					if (!this.save.queued && !this.save.timer) {
@@ -166,9 +346,11 @@ createApp({
 					}
 				})
 				.catch((e) => {
-					this.save.unsaved = true;
 					this.save.state = 'error';
-					if (e instanceof AuthError) {
+					if (e instanceof ConflictError) {
+						this.save.conflict = true;
+						this.save.error = e.message;
+					} else if (e instanceof AuthError) {
 						this.sessionExpired = true;
 						this.save.error = 'сессия закончилась. Войдите снова в новой вкладке, правки сохранятся';
 					} else {
@@ -191,32 +373,83 @@ createApp({
 		},
 		// Сохраняет всё несохранённое прямо сейчас; false — если сохранить не удалось
 		async saveNow() {
-			for (let i = 0; i < 5 && (this.save.unsaved || this.save.timer || this.save.pending); i++) {
+			for (let i = 0; i < 5 && (this.dirtySettings || this.dirtyMarks.size || this.save.timer || this.save.pending); i++) {
 				await this.flushSave();
 				if (this.save.state === 'error') return false;
 			}
 			return this.save.state !== 'error';
 		},
 
-		async openPdf() {
-			if (!this.excel) return;
+		// окно открываем сразу в обработчике клика, иначе браузер заблокирует его как всплывающее
+		async openPdf(url, busyKey) {
 			this.pdf.error = '';
-			// окно открываем сразу в обработчике клика, иначе браузер заблокирует его как всплывающее
 			const win = window.open('', '_blank');
 			if (win) win.document.title = win.document.body.textContent = 'Готовлю отчёт…';
-			this.pdf.busy = true;
+			this.pdf.busy = busyKey;
 			try {
 				if (!(await this.saveNow())) {
 					if (win) win.close();
 					this.pdf.error = 'PDF не открыт: изменения не сохранились (' + this.save.error + ')';
 					return;
 				}
-				const url = '/api/pdf?v=' + this.save.version;
-				if (win) win.location.replace(url);
+				if (win) win.location.replace(`${url}?${this.settingsQuery}&v=${Date.now()}`);
 				else this.pdf.error = 'Браузер заблокировал новое окно. Разрешите всплывающие окна для этого сайта';
 			} finally {
-				this.pdf.busy = false;
+				this.pdf.busy = '';
 			}
+		},
+		openSamplePdf(s) {
+			this.openPdf(`${this.uploadBase}/samples/${s.row}/pdf`, 'one:' + s.row);
+		},
+		openAllPdf() {
+			this.openPdf(`${this.uploadBase}/pdf`, 'all');
+		},
+		async downloadZip() {
+			this.pdf.error = '';
+			this.pdf.busy = 'zip';
+			try {
+				if (!(await this.saveNow())) {
+					this.pdf.error = 'Архив не собран: изменения не сохранились (' + this.save.error + ')';
+					return;
+				}
+				const res = await fetch(`${this.uploadBase}/zip?${this.settingsQuery}&v=${Date.now()}`);
+				if (res.status === 401) throw new AuthError('сессия закончилась');
+				if (!res.ok) throw new Error(await res.text());
+				const link = Object.assign(document.createElement('a'), {
+					href: URL.createObjectURL(await res.blob()),
+					download: fileNameFrom(res, 'Отчеты.zip'),
+				});
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+				this.say('Архив готов');
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.pdf.error = 'Архив не собран: ' + (e.message || 'нет связи с сервером');
+			} finally {
+				this.pdf.busy = '';
+			}
+		},
+
+		async openValues(sample, event) {
+			this.valuesOpener = event.currentTarget;
+			this.values = { sample, rows: [], error: '', loading: true };
+			this.$refs.valuesDialog.showModal();
+			try {
+				if (!(await this.saveNow())) throw new Error('изменения не сохранились (' + this.save.error + ')');
+				const data = await api('GET', `${this.uploadBase}/samples/${sample.row}/values?${this.settingsQuery}`);
+				this.values.rows = data.values;
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.values.error = 'Не удалось посчитать: ' + e.message;
+			} finally {
+				this.values.loading = false;
+			}
+		},
+		closeValues() {
+			this.$refs.valuesDialog.close();
+		},
+		onValuesClose() {
+			this.valuesOpener?.focus();
 		},
 
 		onPick(e) {
@@ -244,17 +477,14 @@ createApp({
 			this.upload.name = file.name;
 			try {
 				if (!(await this.saveNow())) throw new Error('сначала нужно сохранить изменения: ' + this.save.error);
-				const ids = this.arrDiagram.map((r) => r._id);
-				const data = await api('PUT', '/api/excel', new Blob([file], { type: XLSX_TYPE }), {
+				const data = await api('POST', '/api/uploads', new Blob([file], { type: XLSX_TYPE }), {
 					'Content-Type': XLSX_TYPE,
 					'X-File-Name': encodeURIComponent(file.name),
 				});
-				this.excel = data.excel;
-				this.setPreview(data.preview, ids);
-				this.save.version++;
-				this.say(`Файл ${file.name} загружен. Можно открывать PDF`);
-				await nextTick();
-				this.$refs.pdfButton?.focus();
+				this.applyUploads(await api('GET', '/api/uploads'));
+				await this.selectUpload(data.upload.id);
+				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`);
+				if (data.removed) this.showToast(`Автоочистка удалила старых загрузок: ${data.removed}`);
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
 				this.upload.error = 'Файл не загружен: ' + e.message;

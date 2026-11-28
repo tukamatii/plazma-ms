@@ -1,0 +1,179 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const ExcelJS = require('exceljs');
+const elements = require('../defaults/dia.json');
+const { parseMark, findSamples, buildSamples, sampleValues, sampleReport, toEdit, cellReader, MAX_SAMPLES } = require('../lib/samples');
+const { renderReport } = require('../lib/pdf');
+
+const common = { markPage: 'Results', markCol: 'A', markRow: '4', date: '01.12.2026', dataAnalize: '', pribor: '' };
+const load = async () => {
+	const workbook = new ExcelJS.Workbook();
+	await workbook.xlsx.readFile(path.join(__dirname, 'fixtures', 'results.xlsx'));
+	return workbook;
+};
+const valueOf = (values, prefix) => values.find((v) => v.name.startsWith(prefix));
+
+// Солёность и фосфат так, как их считает Excel, если строку пробы скопировать в строку 4
+const ROUND = (x, d) => Math.sign(x) * Math.round(Number((Math.abs(x) * 10 ** d).toPrecision(15))) / 10 ** d;
+const salinity = (na, cl) => {
+	const avg = (na / 10500 * 35 + cl / 19500 * 35) / 2;
+	return ROUND(avg, 2 - Math.floor(Math.log10(Math.abs(avg))));
+};
+
+test('разбор маркировки', () => {
+	assert.deepEqual(parseMark('1М23.11.2026 Семенов 9981'), { number: '1М23.11.2026', zakaz4ik: 'Семенов 9981', dateOtb: '23.11.2026', obem: '' });
+	assert.deepEqual(parseMark('2М8.11.2026 Астана'), { number: '2М8.11.2026', zakaz4ik: 'Астана', dateOtb: '08.11.2026', obem: '' });
+	assert.deepEqual(parseMark('403Б(С)-МР-450.23'), { number: '403Б(С)-МР-450.23', zakaz4ik: '', dateOtb: '', obem: '' });
+	assert.equal(parseMark('1М23.11.2026').zakaz4ik, '');
+});
+
+test('пробы фикстуры: строки 7–39, строки 4–6 пропущены', async () => {
+	const { samples, warning } = findSamples(await load(), common);
+	assert.equal(warning, null);
+	assert.equal(samples.length, 33);
+	assert.equal(samples[0].row, 7);
+	assert.equal(samples.at(-1).row, 39);
+	assert.equal(samples[0].mark, '1М23.11.2026 Клиент 1');
+});
+
+test('без проб ниже шаблона — одна проба из строки-шаблона', async () => {
+	const workbook = await load();
+	const sheet = workbook.getWorksheet('Results');
+	for (let r = 5; r <= sheet.rowCount; r++) sheet.getCell('A' + r).value = null;
+	const { samples } = findSamples(workbook, common);
+	assert.deepEqual(samples.map((s) => s.row), [4]);
+});
+
+test('предупреждения: нет листа, плохая строка-шаблон, больше лимита', async () => {
+	const workbook = await load();
+	assert.equal(findSamples(workbook, { ...common, markPage: 'Нет' }).warning, 'sheet-missing');
+	assert.equal(findSamples(workbook, { ...common, markRow: 'abc' }).warning, 'bad-template');
+	const sheet = workbook.getWorksheet('Results');
+	for (let r = 40; r < 40 + MAX_SAMPLES; r++) sheet.getCell('A' + r).value = 'проба ' + r;
+	const { samples, warning } = findSamples(workbook, common);
+	assert.equal(warning, 'too-many');
+	assert.equal(samples.length, MAX_SAMPLES);
+});
+
+test('значения пробы читаются из её строки', async () => {
+	const values = sampleValues(await load(), { elements, common }, 9);
+	assert.equal(valueOf(values, 'Натрий').display, '9.87');
+	assert.equal(valueOf(values, 'Хлорид').display, '18.5');
+});
+
+test('солёность и фосфат каждой пробы совпадают с формулами Excel', async () => {
+	const workbook = await load();
+	const sheet = workbook.getWorksheet('Results');
+	for (const { row } of findSamples(workbook, common).samples) {
+		const values = sampleValues(workbook, { elements, common }, row);
+		const na = sheet.getCell('E' + row).value, cl = sheet.getCell('K' + row).value, p = sheet.getCell('I' + row).value;
+		assert.equal(Number(valueOf(values, 'Ориентировочно').display), salinity(na, cl), `солёность, строка ${row}`);
+		const po4 = valueOf(values, 'PO');
+		if (p === '< 50') {
+			assert.equal(po4.display, '< 0.15', `фосфат, строка ${row}`);
+			assert.equal(po4.status, 'below');
+		} else {
+			assert.equal(Number(po4.display), Math.round(p * 3 / 1000 * 1000) / 1000, `фосфат, строка ${row}`);
+		}
+	}
+});
+
+test('P = 2700 → фосфат 8.1, превышение', async () => {
+	const po4 = valueOf(sampleValues(await load(), { elements, common }, 31), 'PO');
+	assert.equal(po4.display, '8.1');
+	assert.equal(po4.status, 'high');
+});
+
+test('строка-шаблон берёт значения, посчитанные Excel', async () => {
+	const values = sampleValues(await load(), { elements, common }, 4);
+	assert.equal(valueOf(values, 'Ориентировочно').display, '36');
+	assert.equal(valueOf(values, 'PO').display, '0.165');
+});
+
+test('неподдерживаемая формула — нет данных', async () => {
+	const workbook = await load();
+	workbook.getWorksheet('Results').getCell('BL3').value = { formula: 'VLOOKUP(I4,A1:B2,2)', result: 1 };
+	assert.equal(valueOf(sampleValues(workbook, { elements, common }, 9), 'PO').status, 'nodata');
+	assert.equal(cellReader(workbook, common, 9)('Results', 'BL', '3'), null);
+});
+
+test('правки поверх значений из маркировки и итоги', async () => {
+	const edits = new Map([['1М23.11.2026 Клиент 1', { number: null, zakaz4ik: 'Иванов', dateOtb: null, obem: '120', skip: true }]]);
+	const { samples } = buildSamples(await load(), { elements, common }, edits);
+	const first = samples[0];
+	assert.equal(first.number, '1М23.11.2026');
+	assert.equal(first.zakaz4ik, 'Иванов');
+	assert.equal(first.obem, '120');
+	assert.equal(first.include, false);
+	assert.equal(Object.values(first.counts).reduce((a, b) => a + b, 0), elements.length);
+	assert.equal(samples[1].include, true);
+});
+
+test('toEdit хранит только отличия от маркировки', () => {
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '1М23.11.2026', zakaz4ik: 'Семенов', dateOtb: '23.11.2026', obem: '', include: true }),
+		{ mark: '1М23.11.2026 Семенов', skip: false, number: null, zakaz4ik: null, dateOtb: null, obem: null });
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', obem: '90', include: false }),
+		{ mark: '1М23.11.2026 Семенов', skip: true, number: null, zakaz4ik: null, dateOtb: null, obem: '90' });
+});
+
+// Маленькая книга под конкретный случай: строка 4 — шаблон, ниже пробы
+const tinyBook = (fill) => {
+	const workbook = new ExcelJS.Workbook();
+	const sheet = workbook.addWorksheet('Results');
+	sheet.getCell('A4').value = 'шаблон';
+	fill(sheet);
+	return workbook;
+};
+
+test('shared formula считается по своей переведённой формуле', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('E4').value = 1;
+		sheet.getCell('F4').value = 2;
+		sheet.getCell('BI3').value = { formula: 'E4*2', shareType: 'shared', ref: 'BI3:BJ3', result: 2 };
+		sheet.getCell('BJ3').value = { sharedFormula: 'BI3', result: 4 };
+		sheet.getCell('A7').value = 'проба';
+		sheet.getCell('E7').value = 5;
+		sheet.getCell('F7').value = 10;
+	});
+	const read = cellReader(workbook, common, 7);
+	assert.equal(read('Results', 'BI', '3'), 10);
+	assert.equal(read('Results', 'BJ', '3'), 20);
+	assert.equal(cellReader(workbook, common, 4)('Results', 'BJ', '3'), 4);
+});
+
+test('цикл формул — нет данных, а не зависание', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('BK3').value = { formula: 'BM1+E4', result: 0 };
+		sheet.getCell('BM1').value = { formula: 'BK3', result: 0 };
+		sheet.getCell('A7').value = 'проба';
+	});
+	assert.equal(cellReader(workbook, common, 7)('Results', 'BK', '3'), null);
+});
+
+test('маркировка-дата и строка-шаблон с пробелами', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('A7').value = new Date(Date.UTC(2026, 10, 23));
+		sheet.getCell('A9').value = '   ';
+		sheet.getCell('A10').value = 123;
+	});
+	const { samples } = findSamples(workbook, { ...common, markRow: ' 4 ' });
+	assert.deepEqual(samples.map((s) => [s.row, s.mark]), [[7, '23.11.2026'], [10, '123']]);
+});
+
+test('дубли маркировки делят правки', () => {
+	const workbook = tinyBook((sheet) => {
+		sheet.getCell('A7').value = '1М1.12.2026 Иванов';
+		sheet.getCell('A8').value = '1М1.12.2026 Иванов';
+	});
+	const edits = new Map([['1М1.12.2026 Иванов', { number: null, zakaz4ik: null, dateOtb: null, obem: '50', skip: false }]]);
+	const { samples } = buildSamples(workbook, { elements: [], common }, edits);
+	assert.deepEqual(samples.map((s) => [s.row, s.obem, s.dateOtb]), [[7, '50', '01.12.2026'], [8, '50', '01.12.2026']]);
+});
+
+test('PDF пробы собирается', async () => {
+	const workbook = await load();
+	const [sample] = buildSamples(workbook, { elements, common }, new Map()).samples;
+	const pdf = await renderReport({ arrDia: elements, ...sampleReport(workbook, { common }, sample) });
+	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+});

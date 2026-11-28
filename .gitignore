@@ -3,3 +3,4 @@ data/
 traefik/acme/
 traefik/logs/
 node_modules/
+.env.dev

@@ -1,0 +1,95 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { SCALE, toNum, num, parseCell, computeDia, plainValue } = require('../lib/report');
+
+const dia = (over = {}) => ({ name: 'Натрий', page: 'Results', col: 'E', row: '4', factor: '1', unit: 'г/л', min: '10', max: '12', ocean: '', margin: '0', ...over });
+const cell = (value) => () => value;
+const inScale = (scale) => Object.values(scale).every((v) => Number.isFinite(v) && v >= 0 && v <= SCALE);
+
+test('toNum: запятая, знак, экспонента, пробелы; hex, единицы и бесконечность — не числа', () => {
+	assert.equal(toNum('1,5'), 1.5);
+	assert.equal(toNum('-2e3'), -2000);
+	assert.equal(toNum(' 1 000 '), 1000);
+	assert.equal(toNum(7), 7);
+	for (const bad of ['0x10', '12 mg', 'Infinity', '', '1.2.3', null, undefined, Infinity, NaN]) assert.ok(Number.isNaN(toNum(bad)), String(bad));
+});
+
+test('num: пустое или не число — значение по умолчанию', () => {
+	assert.equal(num('', 5), 5);
+	assert.equal(num('abc', 1), 1);
+	assert.equal(num('3,5', 1), 3.5);
+	assert.equal(num(undefined), 0);
+});
+
+test('parseCell: число, текст с «<» и «≤», пусто и прочее', () => {
+	assert.deepEqual(parseCell(5), { value: 5, text: '5', below: false });
+	assert.deepEqual(parseCell(' < 0.1 '), { value: 0.1, text: '< 0.1', below: true });
+	assert.deepEqual(parseCell('≤ 2'), { value: 2, text: '≤ 2', below: true });
+	assert.deepEqual(parseCell('1,5'), { value: 1.5, text: '1,5', below: false });
+	for (const empty of ['', '   ', 'н/д', null, true, new Date(), { a: 1 }, Infinity]) assert.equal(parseCell(empty).value, null);
+});
+
+test('plainValue: результат формулы, rich text, ошибка Excel', () => {
+	assert.equal(plainValue({ formula: 'A1*2', result: 4 }), 4);
+	assert.equal(plainValue({ sharedFormula: 'A1', result: 'x' }), 'x');
+	assert.equal(plainValue({ richText: [{ text: '1М' }, { text: '23' }] }), '1М23');
+	assert.equal(plainValue({ formula: '1/0', result: { error: '#DIV/0!' } }), null);
+	assert.equal(plainValue(undefined), null);
+});
+
+test('computeDia: норма, ниже и выше нормы', () => {
+	const ok = computeDia(dia(), cell(11));
+	assert.equal(ok.status, 'ok');
+	assert.equal(ok.statusText, 'Норма');
+	assert.equal(ok.display, '11');
+	assert.ok(inScale(ok.scale));
+
+	const low = computeDia(dia(), cell(9.87));
+	assert.equal(low.status, 'low');
+	assert.equal(low.statusText, 'Пониженное содержание');
+	assert.ok(inScale(low.scale));
+
+	const high = computeDia(dia(), cell(1e9));
+	assert.equal(high.status, 'high');
+	assert.ok(inScale(high.scale));
+});
+
+test('computeDia: множитель и округление до 3 знаков', () => {
+	assert.equal(computeDia(dia({ factor: '0.001' }), cell(10500)).display, '10.5');
+	assert.equal(computeDia(dia({ factor: '1', min: '0', max: '1' }), cell(1 / 3)).display, '0.333');
+	assert.equal(computeDia(dia({ factor: '' }), cell(11)).status, 'ok');
+	assert.equal(computeDia(dia({ factor: '2,5', min: '0', max: '100' }), cell('4')).display, '10');
+});
+
+test('computeDia: «менее предела определения» показывается текстом ячейки', () => {
+	const below = computeDia(dia({ min: '0', max: '0.15' }), cell('< 0.15'));
+	assert.equal(below.status, 'below');
+	assert.equal(below.display, '< 0.15');
+	assert.equal(below.value, null);
+});
+
+test('computeDia: нет данных', () => {
+	for (const v of [null, '', 'нет', new Date()]) {
+		const r = computeDia(dia(), cell(v));
+		assert.equal(r.status, 'nodata');
+		assert.equal(r.scale, null);
+	}
+});
+
+test('computeDia: ошибка в настройках', () => {
+	for (const bad of [{ min: '12', max: '10' }, { min: 'x' }, { max: '' }, { factor: 'abc' }]) {
+		const r = computeDia(dia(bad), cell(11));
+		assert.equal(r.status, 'invalid', JSON.stringify(bad));
+		assert.equal(r.statusText, 'Проверьте мин, макс и множитель');
+	}
+});
+
+test('computeDia: мин = макс не ломает шкалу', () => {
+	for (const v of [5, 4, 6]) assert.ok(inScale(computeDia(dia({ min: '5', max: '5' }), cell(v)).scale));
+});
+
+test('computeDia читает ячейку элемента', () => {
+	const calls = [];
+	computeDia(dia({ page: 'Лист', col: 'BK', row: '3' }), (...args) => calls.push(args));
+	assert.deepEqual(calls, [['Лист', 'BK', '3']]);
+});

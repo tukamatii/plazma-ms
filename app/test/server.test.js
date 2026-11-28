@@ -1,0 +1,365 @@
+// Интеграционные тесты: настоящий server.js на временной папке данных и свободном порту.
+
+const { describe, test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const ExcelJS = require('exceljs');
+const JSZip = require('jszip');
+
+const root = path.join(__dirname, '..');
+const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'results.xlsx'));
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const USER = 'lab', PASSWORD = 'pw-test';
+
+const freePort = () => new Promise((resolve) => {
+	const srv = net.createServer().listen(0, '127.0.0.1', () => {
+		const { port } = srv.address();
+		srv.close(() => resolve(port));
+	});
+});
+
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plazma-server-'));
+
+const runServer = (dataDir, port, env = {}) => spawn(process.execPath, ['server.js'], {
+	cwd: root,
+	env: {
+		PATH: process.env.PATH,
+		DATA_DIR: dataDir,
+		PORT: String(port),
+		APP_USER: USER,
+		APP_PASSWORD: PASSWORD,
+		SESSION_SECRET: 's'.repeat(64),
+		COOKIE_SECURE: 'false',
+		NODE_NO_WARNINGS: '1',
+		...env,
+	},
+	stdio: ['ignore', 'pipe', 'pipe'],
+});
+
+const startServer = async ({ dataDir = tempDir(), env = {} } = {}) => {
+	const port = await freePort();
+	const child = runServer(dataDir, port, env);
+	let output = '';
+	child.stdout.on('data', (d) => (output += d));
+	child.stderr.on('data', (d) => (output += d));
+	const base = `http://127.0.0.1:${port}`;
+	for (let i = 0; i < 100; i++) {
+		if (child.exitCode !== null) throw new Error('сервер не запустился:\n' + output);
+		try {
+			if ((await fetch(base + '/healthz')).ok) break;
+		} catch (e) {}
+		await new Promise((r) => setTimeout(r, 100));
+	}
+	let cookie = '';
+	const request = (method, url, { body, headers = {}, auth = true } = {}) => {
+		const isBuffer = Buffer.isBuffer(body);
+		return fetch(base + url, {
+			method,
+			redirect: 'manual',
+			headers: {
+				...(auth && cookie ? { cookie } : {}),
+				...(body !== undefined && !isBuffer ? { 'Content-Type': 'application/json' } : {}),
+				...headers,
+			},
+			body: body === undefined ? undefined : isBuffer ? body : typeof body === 'string' ? body : JSON.stringify(body),
+		});
+	};
+	const login = async () => {
+		const res = await request('POST', '/api/login', { body: { user: USER, password: PASSWORD }, auth: false });
+		cookie = (res.headers.get('set-cookie') || '').split(';')[0];
+		return res;
+	};
+	const json = async (method, url, opts) => {
+		const res = await request(method, url, opts);
+		return { status: res.status, body: res.status === 204 ? null : await res.json() };
+	};
+	const upload = (buffer = fixture, name = 'results.xlsx') =>
+		json('POST', '/api/uploads', { body: buffer, headers: { 'Content-Type': XLSX, 'X-File-Name': encodeURIComponent(name) } });
+	const stop = () => new Promise((resolve) => {
+		if (child.exitCode !== null) return resolve();
+		child.once('exit', resolve);
+		child.kill();
+	});
+	return { base, dataDir, child, request, json, login, upload, stop, output: () => output };
+};
+
+const fixtureWith = async (edit) => {
+	const workbook = new ExcelJS.Workbook();
+	await workbook.xlsx.load(fixture);
+	edit(workbook.getWorksheet('Results'));
+	return Buffer.from(await workbook.xlsx.writeBuffer());
+};
+
+describe('сервер: вход, защита, настройки, пробы, выгрузка, история', () => {
+	let s;
+	before(async () => {
+		s = await startServer();
+	});
+	after(async () => {
+		await s.stop();
+		fs.rmSync(s.dataDir, { recursive: true, force: true });
+	});
+
+	test('без входа: страница уводит на /login, API отвечает 401', async () => {
+		assert.equal((await s.request('GET', '/healthz')).status, 200);
+		const page = await s.request('GET', '/');
+		assert.equal(page.status, 302);
+		assert.equal(page.headers.get('location'), '/login');
+		assert.equal((await s.request('GET', '/login')).status, 200);
+		const api = await s.json('GET', '/api/settings');
+		assert.equal(api.status, 401);
+		assert.equal(api.body.message, 'Сессия закончилась, войдите снова');
+	});
+
+	test('неверный вход — 401 с задержкой; верный — cookie', async () => {
+		const started = Date.now();
+		const wrong = await s.json('POST', '/api/login', { body: { user: USER, password: 'nope' }, auth: false });
+		assert.equal(wrong.status, 401);
+		assert.equal(wrong.body.message, 'Неверный логин или пароль');
+		assert.ok(Date.now() - started >= 350, 'задержка против перебора');
+		assert.equal((await s.json('POST', '/api/login', { body: ['x'], auth: false })).status, 401);
+		const ok = await s.login();
+		assert.equal(ok.status, 204);
+		assert.match(ok.headers.get('set-cookie'), /^plazma_session=.+HttpOnly; SameSite=Strict/);
+		assert.equal((await s.request('GET', '/')).status, 200);
+	});
+
+	test('строгая маршрутизация: /api/login/ и /API/login — не вход', async () => {
+		for (const url of ['/api/login/', '/API/login']) {
+			const res = await s.request('POST', url, { body: { user: USER, password: PASSWORD }, auth: false });
+			assert.ok([401, 404].includes(res.status), `${url}: ${res.status}`);
+			assert.equal(res.headers.get('set-cookie'), null, url);
+			assert.doesNotMatch(await res.text(), /Неверный логин или пароль/, url);
+		}
+	});
+
+	test('чужой Origin — 403, свой — пропускается; неизвестный адрес — 404', async () => {
+		const foreign = await s.json('PUT', '/api/settings', { body: {}, headers: { Origin: 'https://evil.example' } });
+		assert.equal(foreign.status, 403);
+		const own = await s.json('PUT', '/api/settings', { body: {}, headers: { Origin: s.base } });
+		assert.equal(own.status, 200);
+		assert.equal((await s.json('GET', '/api/nope')).status, 404);
+	});
+
+	test('настройки: частичное сохранение, конфликт, неверный формат', async () => {
+		const { body: settings } = await s.json('GET', '/api/settings');
+		assert.equal(settings.elements.length, 60);
+		const saved = await s.json('PUT', '/api/settings', { body: { common: { ...settings.common, pribor: 'ICP-MS' }, commonRev: settings.commonRev } });
+		assert.deepEqual(saved.body, { commonRev: settings.commonRev + 1, elementsRev: settings.elementsRev });
+		const stale = await s.json('PUT', '/api/settings', { body: { common: settings.common, commonRev: settings.commonRev } });
+		assert.equal(stale.status, 409);
+		assert.equal(stale.body.conflict, 'common');
+		assert.equal((await s.json('GET', '/api/settings')).body.common.pribor, 'ICP-MS');
+		for (const bad of [{ elements: {}, elementsRev: 1 }, { elements: [], elementsRev: 'x' }, { common: [] , commonRev: 1 }, { elements: Array(501).fill({}), elementsRev: 1 }]) {
+			assert.equal((await s.json('PUT', '/api/settings', { body: bad })).status, 400, JSON.stringify(bad).slice(0, 40));
+		}
+		const badJson = await s.json('PUT', '/api/settings', { body: '{oops' });
+		assert.deepEqual([badJson.status, badJson.body.message], [400, 'Неверный JSON']);
+	});
+
+	test('загрузка: не xlsx, битый архив, xlsx-бомба, больше 5 МБ', async () => {
+		const notXlsx = await s.json('POST', '/api/uploads', { body: Buffer.from('hello'), headers: { 'Content-Type': XLSX } });
+		assert.deepEqual([notXlsx.status, notXlsx.body.message], [400, 'Нужен файл Excel в формате .xlsx']);
+		const broken = await s.json('POST', '/api/uploads', { body: Buffer.from('PK broken'), headers: { 'Content-Type': XLSX } });
+		assert.equal(broken.status, 400);
+		assert.match(broken.body.message, /Не получилось прочитать файл/);
+
+		const bomb = new JSZip();
+		bomb.file('xl/huge.xml', Buffer.alloc(31 * 1024 * 1024, 32));
+		const bombed = await s.json('POST', '/api/uploads', { body: await bomb.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), headers: { 'Content-Type': XLSX } });
+		assert.equal(bombed.status, 400);
+		assert.match(bombed.body.message, /слишком большой после распаковки/);
+
+		const huge = await s.json('POST', '/api/uploads', { body: Buffer.alloc(5 * 1024 * 1024 + 10, 80), headers: { 'Content-Type': XLSX } });
+		assert.deepEqual([huge.status, huge.body.message], [413, 'Файл больше 5 МБ']);
+		const wrongType = await s.json('POST', '/api/uploads', { body: fixture, headers: { 'Content-Type': 'text/plain' } });
+		assert.equal(wrongType.status, 400);
+		assert.deepEqual((await s.json('GET', '/api/uploads')).body.uploads, []);
+	});
+
+	let first;
+	test('загрузка файла: проба за пробой, имя без управляющих символов', async () => {
+		const res = await s.upload(fixture, 'Ноябрь\u0007.xlsx');
+		assert.equal(res.status, 201);
+		first = res.body.upload;
+		assert.deepEqual([first.name, first.current, first.hasSnapshot, res.body.removed], ['Ноябрь.xlsx', true, false, 0]);
+		const { body } = await s.json('GET', `/api/uploads/${first.id}/samples`);
+		assert.equal(body.samples.length, 33);
+		assert.equal(body.settingsMode, 'live');
+		assert.equal(body.warning, null);
+		assert.deepEqual(body.samples[0], {
+			row: 7, mark: '1М23.11.2026 Клиент 1', number: '1М23.11.2026', zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true,
+			counts: body.samples[0].counts,
+		});
+	});
+
+	test('правки проб: валидация и сохранение', async () => {
+		const url = `/api/uploads/${first.id}/samples`;
+		for (const bad of [{}, { edits: {} }, { edits: [{ mark: '' }] }, { edits: [{ mark: 1 }] }, { edits: Array(1001).fill({ mark: 'x' }) }]) {
+			assert.equal((await s.json('PATCH', url, { body: bad })).status, 400, JSON.stringify(bad).slice(0, 40));
+		}
+		const ok = await s.json('PATCH', url, { body: { edits: [{ mark: '1М18.11.2026 Клиент 3', zakaz4ik: 'Иванов', obem: '300', include: true }] } });
+		assert.equal(ok.status, 204);
+		const sample = (await s.json('GET', url)).body.samples.find((x) => x.row === 9);
+		assert.deepEqual([sample.zakaz4ik, sample.obem, sample.number], ['Иванов', '300', '1М18.11.2026']);
+		assert.equal((await s.json('PATCH', '/api/uploads/999/samples', { body: { edits: [] } })).status, 404);
+	});
+
+	test('значения пробы и 404 на чужие строки', async () => {
+		const { body } = await s.json('GET', `/api/uploads/${first.id}/samples/9/values`);
+		const sodium = body.values.find((v) => v.name === 'Натрий');
+		assert.deepEqual([sodium.display, sodium.unit], ['9.87', 'г/л']);
+		for (const row of ['5', '4', '999', 'abc', '0']) {
+			assert.equal((await s.request('GET', `/api/uploads/${first.id}/samples/${row}/values`)).status, 404, row);
+		}
+	});
+
+	test('PDF пробы: inline, имя по маркировке, без кэша', async () => {
+		const res = await s.request('GET', `/api/uploads/${first.id}/samples/9/pdf`);
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get('content-type'), 'application/pdf');
+		assert.equal(res.headers.get('cache-control'), 'no-store');
+		assert.equal(res.headers.get('content-disposition'), `inline; filename="report.pdf"; filename*=UTF-8''${encodeURIComponent('Отчет 1М18.11.2026 Клиент 3.pdf')}`);
+		assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+		const missing = await s.request('GET', `/api/uploads/${first.id}/samples/5/pdf`);
+		assert.equal(missing.status, 404);
+		assert.match(missing.headers.get('content-type'), /^text\/plain/);
+	});
+
+	let second;
+	test('ZIP: файл на пробу, совпавшие маркировки получают (2)', async () => {
+		const dup = await fixtureWith((sheet) => (sheet.getCell('A8').value = sheet.getCell('A7').value));
+		second = (await s.upload(dup, 'Декабрь.xlsx')).body.upload;
+		const res = await s.request('GET', `/api/uploads/${second.id}/zip`);
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get('content-type'), 'application/zip');
+		assert.match(res.headers.get('content-disposition'), /^attachment; filename="reports.zip"; filename\*=UTF-8''/);
+		const names = Object.keys((await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()))).files);
+		assert.equal(names.length, 33);
+		assert.ok(names.includes('Отчет 1М23.11.2026 Клиент 1.pdf'));
+		assert.ok(names.includes('Отчет 1М23.11.2026 Клиент 1 (2).pdf'));
+	});
+
+	test('правки переходят в следующую загрузку, у предыдущей — снимок настроек', async () => {
+		const carried = (await s.json('GET', `/api/uploads/${second.id}/samples`)).body.samples.find((x) => x.row === 9);
+		assert.equal(carried.zakaz4ik, 'Иванов');
+
+		const { body: settings } = await s.json('GET', '/api/settings');
+		await s.json('PUT', '/api/settings', { body: { common: { ...settings.common, pribor: 'Новый прибор' }, commonRev: settings.commonRev } });
+
+		const archive = (await s.json('GET', `/api/uploads/${first.id}/samples`)).body;
+		assert.deepEqual([archive.upload.current, archive.upload.hasSnapshot, archive.settingsMode, archive.snapshotCommon.pribor], [false, true, 'snapshot', 'ICP-MS']);
+		const asCurrent = (await s.json('GET', `/api/uploads/${first.id}/samples?settings=current`)).body;
+		assert.deepEqual([asCurrent.settingsMode, asCurrent.snapshotCommon], ['current', null]);
+		assert.equal((await s.json('GET', `/api/uploads/${second.id}/samples?settings=snapshot`)).body.settingsMode, 'live');
+	});
+
+	test('общий PDF; ни одной отмеченной пробы — 409', async () => {
+		const all = await s.request('GET', `/api/uploads/${second.id}/pdf`);
+		assert.equal(all.status, 200);
+		assert.match(all.headers.get('content-disposition'), /^inline; filename="reports.pdf"/);
+		const samples = (await s.json('GET', `/api/uploads/${first.id}/samples`)).body.samples;
+		await s.json('PATCH', `/api/uploads/${first.id}/samples`, { body: { edits: samples.map((x) => ({ mark: x.mark, include: false })) } });
+		for (const kind of ['pdf', 'zip']) {
+			const res = await s.request('GET', `/api/uploads/${first.id}/${kind}`);
+			assert.equal(res.status, 409, kind);
+			assert.equal(await res.text(), 'Ни одна проба не отмечена для выгрузки.');
+		}
+	});
+
+	test('вторая выгрузка во время первой — 503, /healthz отвечает', async () => {
+		const zip = s.request('GET', `/api/uploads/${second.id}/zip`);
+		await new Promise((r) => setTimeout(r, 300));
+		const busy = await s.request('GET', `/api/uploads/${second.id}/pdf`);
+		assert.equal(busy.status, 503);
+		assert.match(await busy.text(), /собираются другие отчёты/);
+		const started = Date.now();
+		assert.equal((await s.request('GET', '/healthz')).status, 200);
+		assert.ok(Date.now() - started < 1000, '/healthz не ждёт сборку');
+		assert.equal((await zip).status, 200);
+	});
+
+	test('история: текущую не удалить, архивную — можно, потом 404', async () => {
+		const list = (await s.json('GET', '/api/uploads')).body;
+		assert.deepEqual(list.uploads.map((u) => u.id), [second.id, first.id]);
+		assert.deepEqual([list.keepDays, list.keepMb], [365, 50]);
+		const current = await s.json('DELETE', `/api/uploads/${second.id}`);
+		assert.deepEqual([current.status, current.body.message], [409, 'Последнюю загрузку удалить нельзя']);
+		assert.equal((await s.json('DELETE', `/api/uploads/${first.id}`)).status, 204);
+		assert.equal((await s.json('DELETE', `/api/uploads/${first.id}`)).status, 404);
+		assert.equal((await s.json('DELETE', '/api/uploads/abc')).status, 404);
+		const gone = await s.json('GET', `/api/uploads/${first.id}/samples`);
+		assert.equal(gone.status, 404);
+		assert.match(gone.body.message, /Загрузка удалена/);
+		assert.equal((await s.request('GET', `/api/uploads/${first.id}/pdf`)).status, 404);
+	});
+
+	test('выход завершает сессию', async () => {
+		assert.equal((await s.request('POST', '/api/logout')).status, 204);
+		assert.equal((await s.json('GET', '/api/settings')).status, 401);
+	});
+});
+
+describe('сервер: запуск, перенос данных, автоочистка', () => {
+	test('без обязательных переменных не стартует', async () => {
+		const child = spawn(process.execPath, ['server.js'], { cwd: root, env: { PATH: process.env.PATH, SESSION_SECRET: 'short' }, stdio: 'pipe' });
+		let err = '';
+		child.stderr.on('data', (d) => (err += d));
+		const code = await new Promise((r) => child.on('exit', r));
+		assert.equal(code, 1);
+		assert.match(err, /Нужны APP_USER, APP_PASSWORD и SESSION_SECRET/);
+	});
+
+	test('битые данные 2.0.0 — не стартует и не создаёт базу', async () => {
+		const dataDir = tempDir();
+		fs.writeFileSync(path.join(dataDir, 'dia.json'), '[{');
+		const child = runServer(dataDir, await freePort());
+		let err = '';
+		child.stderr.on('data', (d) => (err += d));
+		const code = await new Promise((r) => child.on('exit', r));
+		assert.equal(code, 1);
+		assert.match(err, /Хранилище недоступно: .*dia\.json/);
+		assert.ok(!fs.existsSync(path.join(dataDir, 'plazma.db')));
+		fs.rmSync(dataDir, { recursive: true, force: true });
+	});
+
+	test('данные 2.0.0 переносятся при первом старте', async () => {
+		const dataDir = tempDir();
+		const dia = require('../defaults/dia.json').slice(0, 10);
+		fs.writeFileSync(path.join(dataDir, 'dia.json'), JSON.stringify(dia));
+		fs.writeFileSync(path.join(dataDir, 'rep.json'), JSON.stringify({ date: '02.12.2026', pribor: 'Agilent', markPage: 'Results', markCol: 'A', markRow: '4' }));
+		fs.writeFileSync(path.join(dataDir, 'upload.xlsx'), fixture);
+		fs.writeFileSync(path.join(dataDir, 'upload.json'), JSON.stringify({ name: 'Старый.xlsx', uploadedAt: '2026-11-20T10:00:00.000Z' }));
+		const s = await startServer({ dataDir });
+		try {
+			await s.login();
+			const settings = (await s.json('GET', '/api/settings')).body;
+			assert.deepEqual([settings.elements.length, settings.common.pribor], [10, 'Agilent']);
+			const uploads = (await s.json('GET', '/api/uploads')).body.uploads;
+			assert.deepEqual(uploads.map((u) => [u.name, u.uploadedAt]), [['Старый.xlsx', '2026-11-20T10:00:00.000Z']]);
+			assert.equal((await s.json('GET', `/api/uploads/${uploads[0].id}/samples`)).body.samples.length, 33);
+		} finally {
+			await s.stop();
+			fs.rmSync(dataDir, { recursive: true, force: true });
+		}
+	});
+
+	test('автоочистка по HISTORY_KEEP_MB после загрузки', async () => {
+		const s = await startServer({ env: { HISTORY_KEEP_MB: '0' } });
+		try {
+			await s.login();
+			const a = (await s.upload()).body;
+			const b = (await s.upload()).body;
+			assert.deepEqual([a.removed, b.removed], [0, 1]);
+			const list = (await s.json('GET', '/api/uploads')).body;
+			assert.deepEqual([list.keepMb, list.uploads.map((u) => u.id)], [0, [b.upload.id]]);
+		} finally {
+			await s.stop();
+			fs.rmSync(s.dataDir, { recursive: true, force: true });
+		}
+	});
+});

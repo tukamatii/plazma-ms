@@ -1,0 +1,54 @@
+---
+# Dev-стенд https://plazma-dev.tukamat.ru: отдельная копия проекта в /opt/plazma-dev,
+# только приложение. Сеть и Traefik — прода (роутер plazma-dev в traefik/dynamic.yml).
+# Поднимается по необходимости: ./deploy.sh dev, останавливается ./deploy.sh dev-stop.
+services:
+  plazma-dev:
+    build: "."
+    image: "plazma:dev"
+    container_name: "plazma-dev"
+    hostname: "plazma-dev"
+    restart: "always"
+    environment:
+      APP_USER: "${APP_USER}"
+      APP_PASSWORD: "${APP_PASSWORD}"
+      SESSION_SECRET: "${SESSION_SECRET}"
+      PUBLIC_ORIGIN: "https://plazma-dev.tukamat.ru"
+      NODE_OPTIONS: "--max-old-space-size=160"
+      HISTORY_KEEP_DAYS: "${HISTORY_KEEP_DAYS:-365}"
+      HISTORY_KEEP_MB: "${HISTORY_KEEP_MB:-50}"
+    volumes:
+      - "./data:/app/data"
+    networks:
+      - "plazma-network"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=16m"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    # на сервере 1 ГБ RAM: dev меньше прода (320M), чтобы оба помещались
+    deploy:
+      resources:
+        limits:
+          memory: "256M"
+          pids: 128
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/healthz"]
+      interval: "30s"
+      timeout: "5s"
+      retries: 3
+      start_period: "10s"
+      start_interval: "2s"
+
+# сеть прод-проекта plazma: через неё прод-Traefik ходит в plazma-dev:3001
+networks:
+  plazma-network:
+    name: "plazma_plazma-network"
+    external: true
