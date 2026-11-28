@@ -246,7 +246,14 @@ html { scroll-padding-top: 80px; }
 .card-value { white-space: pre-line; overflow-wrap: anywhere; }
 .card-value.muted { color: var(--ink-3); }
 .card-line textarea { flex: 1 1 100%; }
-.card-line .field { flex: 1 1 220px; }
+.card-line .field { flex: 1 1 220px; min-width: 0; }
+.card-line select.input { min-width: 0; text-overflow: ellipsis; }
+/* колонка сетки по умолчанию растёт под самое широкое содержимое — таблицу «Все значения» со
+   столбцом «Ранее» или список проб для сравнения — и раздвигает страницу на телефоне; minmax(0, 1fr)
+   держит ширину экрана, а таблица прокручивается внутри карточки */
+.page, .panel, .upload-view, .cards, .sample-card, .card-open, .card-body { grid-template-columns: minmax(0, 1fr); }
+.sample-card, .card-values { min-width: 0; }
+.card-values .table-scroll { max-height: none; }
 .card-line .hint, .card-line .error { flex-basis: 100%; }
 .card-values { border-top: 1px solid var(--rule); padding-top: 8px; }
 /* свёрнутая карточка — одна строка; развёрнутая часть и перечень «вне нормы» — под ней */
