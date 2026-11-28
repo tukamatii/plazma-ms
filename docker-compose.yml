@@ -73,7 +73,7 @@ services:
 
   plazma:
     build: "."
-    image: "plazma:2.2.0-rc.4"
+    image: "plazma:2.2.0-rc.5"
     container_name: "plazma"
     hostname: "plazma"
     restart: "always"

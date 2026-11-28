@@ -5,8 +5,10 @@ const path = require('path');
 const fs = require('fs');
 const { createSessions } = require('./lib/session');
 const { openStore, ConflictError } = require('./lib/db');
-const { buildSamples, findSamples, findSample, withEdits, sampleValues, sampleReport, toEdit, reportYear } = require('./lib/samples');
-const { renderReport, renderReports } = require('./lib/pdf');
+const {
+	buildSamples, findSamples, findSample, withEdits, sampleValues, pairPrevious, columnLabels, labelChanges, sampleReport, toEdit, reportYear,
+} = require('./lib/samples');
+const { renderReport, renderReports, DEFAULT_HEADER, DEFAULT_TITLE } = require('./lib/pdf');
 
 const port = process.env.PORT || 3001;
 
@@ -175,7 +177,9 @@ app.post('/api/logout', (req, res) => {
 
 app.use('/api', (req, res, next) => (sessions.fromRequest(req) ? next() : fail(res, 401, 'Сессия закончилась, войдите снова')));
 
-app.get('/api/settings', (req, res) => res.json(store.getSettings()));
+// headerDefaults — что печатается в шапке PDF, пока поля реквизитов пусты
+const headerDefaults = { header: DEFAULT_HEADER.join('\n'), title: DEFAULT_TITLE };
+app.get('/api/settings', (req, res) => res.json({ ...store.getSettings(), headerDefaults }));
 
 const CONFLICT_TEXT = {
 	elements: 'Элементы изменили в другой вкладке. Обновите страницу, чтобы увидеть их',
@@ -238,14 +242,24 @@ app.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES })
 	try {
 		name = decodeURIComponent(req.get('x-file-name') || name);
 	} catch (e) {}
-	const { common } = store.getSettings();
+	const { common, elements } = store.getSettings();
 	const marks = findSamples(workbook, common).samples.map((s) => s.mark);
+	// подписи столбцов сверяются с прошлой загрузкой до того, как новая станет текущей
+	let changes = [];
+	const previousId = store.currentUploadId();
+	if (previousId) {
+		try {
+			changes = labelChanges(columnLabels(await loadWorkbook(previousId), elements), columnLabels(workbook, elements), elements);
+		} catch (e) {
+			console.error('labels', e.message);
+		}
+	}
 	const upload = store.addUpload({ name, xlsx: body, marks, year: reportYear(common) });
 	// уже разобранная книга сразу идёт в кэш, второй раз файл не читаем
 	cacheWorkbook(upload.id, Promise.resolve(workbook));
 	const removed = store.prune(history);
 	if (removed) forgetDeletedWorkbooks();
-	res.status(201).json({ upload, removed });
+	res.status(201).json({ upload, removed, labelChanges: changes });
 });
 
 app.delete('/api/uploads/:id', (req, res) => {
@@ -299,6 +313,8 @@ app.get('/api/uploads/:id/samples', async (req, res) => {
 		warning,
 		settingsMode: ctx.settings.mode,
 		snapshotCommon: ctx.settings.mode === 'snapshot' ? ctx.settings.common : null,
+		// для вкладки «Элементы и пороги»: она правит живые настройки
+		labels: columnLabels(ctx.workbook, store.getSettings().elements),
 	});
 });
 
@@ -326,13 +342,36 @@ for (const action of ['delete', 'restore']) {
 	});
 }
 
+// Прошлый анализ, выбранный лаборантом для сравнения: значения той пробы по снимку настроек её загрузки.
+// Загрузку удалили или пробы в ней больше нет — null, отчёт печатается без сравнения
+const previousOf = async (ctx, sample) => {
+	const id = positiveInt(sample.compareUpload);
+	if (!id || !sample.compareMark || !store.getUploadMeta(id)) return null;
+	if (id === ctx.meta.id && sample.compareMark === sample.mark) return null;
+	const settings = store.settingsFor(id, 'snapshot');
+	const workbook = await loadWorkbook(id);
+	const found = findSamples(workbook, settings.common).samples.find((s) => s.mark === sample.compareMark);
+	if (!found) return null;
+	const prev = withEdits(found, store.getEdits(id), store.getNumbers(id));
+	return { uploadId: id, mark: prev.mark, number: prev.number, dateOtb: prev.dateOtb, values: sampleValues(workbook, settings, prev.row) };
+};
+
 app.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
 	const ctx = await uploadContext(req);
 	if (!ctx) return fail(res, 404, GONE);
 	const sample = sampleOf(ctx, req.params.row);
 	if (!sample) return fail(res, 404, 'Такой пробы нет');
 	if (sample.deleted) return fail(res, 404, DELETED);
-	res.json({ row: sample.row, mark: sample.mark, values: sampleValues(ctx.workbook, ctx.settings, sample.row) });
+	const values = sampleValues(ctx.workbook, ctx.settings, sample.row);
+	const previous = await previousOf(ctx, sample);
+	const pairs = previous ? pairPrevious(values, previous.values) : [];
+	res.json({
+		row: sample.row,
+		mark: sample.mark,
+		values: values.map((v, i) => ({ ...v, previous: pairs[i] ? { display: pairs[i].display, status: pairs[i].status } : null })),
+		previous: previous && { uploadId: previous.uploadId, mark: previous.mark, number: previous.number, dateOtb: previous.dateOtb },
+		compareMissing: !!sample.compareMark && !previous,
+	});
 });
 
 const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.type(type)
@@ -353,7 +392,9 @@ app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	if (!sample) return failText(res, 404, 'Такой пробы нет.');
 	if (sample.deleted) return failText(res, 404, DELETED);
 	try {
-		const pdf = await serialPdf(() => renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) }));
+		const pdf = await serialPdf(async () => renderReport({
+			arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample), previous: await previousOf(ctx, sample),
+		}));
 		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(reportName(sample.mark)) + '.pdf', fallback: 'report.pdf' });
 	} catch (e) {
 		if (e.busy) return failText(res, 503, BUSY_TEXT);
@@ -368,8 +409,12 @@ app.get('/api/uploads/:id/pdf', async (req, res) => {
 	if (!samples.length) return failText(res, 409, NOTHING_TEXT);
 	try {
 		const title = `Отчеты ${baseName(ctx.meta)}`;
-		const reports = samples.map((s) => sampleReport(ctx.workbook, ctx.settings, s));
-		const pdf = await serialBatch(() => renderReports({ arrDia: ctx.settings.elements, reports, title }));
+		// прошлые анализы читаются внутри очереди: каждая книга — это память
+		const pdf = await serialBatch(async () => {
+			const reports = [];
+			for (const s of samples) reports.push({ ...sampleReport(ctx.workbook, ctx.settings, s), previous: await previousOf(ctx, s) });
+			return renderReports({ arrDia: ctx.settings.elements, reports, title });
+		});
 		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(reportName(baseName(ctx.meta))) + '.pdf', fallback: 'reports.pdf' });
 	} catch (e) {
 		if (e.busy) return failText(res, 503, BUSY_TEXT);
@@ -400,7 +445,7 @@ app.get('/api/uploads/:id/zip', async (req, res) => {
 			const archive = new JSZip();
 			const unique = uniqueNames();
 			for (const sample of samples) {
-				const pdf = await renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) });
+				const pdf = await renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample), previous: await previousOf(ctx, sample) });
 				archive.file(unique(fileName(reportName(sample.mark, day))) + '.pdf', pdf);
 			}
 			return archive.generateAsync({ type: 'nodebuffer', compression: 'STORE' });

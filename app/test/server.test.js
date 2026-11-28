@@ -151,7 +151,9 @@ describe('сервер: вход, защита, настройки, пробы, 
 
 	test('настройки: частичное сохранение, конфликт, неверный формат', async () => {
 		const { body: settings } = await s.json('GET', '/api/settings');
-		assert.equal(settings.elements.length, 60);
+		assert.equal(settings.elements.length, 63);
+		assert.match(settings.headerDefaults.header, /^ООО «Плазма-МС»\n/);
+		assert.equal(settings.headerDefaults.title, 'Результаты анализа воды морского аквариума');
 		const saved = await s.json('PUT', '/api/settings', { body: { common: { ...settings.common, pribor: 'ICP-MS' }, commonRev: settings.commonRev } });
 		assert.deepEqual(saved.body, { commonRev: settings.commonRev + 1, elementsRev: settings.elementsRev });
 		const stale = await s.json('PUT', '/api/settings', { body: { common: settings.common, commonRev: settings.commonRev } });
@@ -195,8 +197,11 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal(body.samples.length, 33);
 		assert.equal(body.settingsMode, 'live');
 		assert.equal(body.warning, null);
+		assert.deepEqual([body.labels['Results!E'], body.labels['Results!BN']], ['Na', '']);
+		assert.deepEqual(res.body.labelChanges, []);
 		assert.deepEqual(body.samples[0], {
 			row: 7, mark: '1М23.11.2026 Клиент 1', number: `001-${yy}`, zakaz4ik: 'Клиент 1', dateOtb: '23.11.2026', obem: '', include: true, deleted: false,
+			comment: '', compareUpload: '', compareMark: '',
 			counts: body.samples[0].counts,
 		});
 	});
@@ -316,6 +321,27 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.equal((await s.json('GET', `/api/uploads/${second.id}/samples?settings=snapshot`)).body.settingsMode, 'live');
 	});
 
+	test('сравнение с прошлым анализом: значения «ранее», PDF; удалённая загрузка — без сравнения', async () => {
+		const mark = '1М18.11.2026 Клиент 3';
+		const url = `/api/uploads/${second.id}/samples`;
+		await s.json('PATCH', url, { body: { edits: [{ mark, comment: 'Снизить калий', compareUpload: String(first.id), compareMark: mark }] } });
+		const sample = (await s.json('GET', url)).body.samples.find((x) => x.row === 9);
+		assert.deepEqual([sample.comment, sample.compareUpload, sample.compareMark], ['Снизить калий', String(first.id), mark]);
+		const { body } = await s.json('GET', `${url}/9/values`);
+		assert.deepEqual(body.previous, { uploadId: first.id, mark, number: `003-${yy}`, dateOtb: '18.11.2026' });
+		assert.equal(body.compareMissing, false);
+		const sodium = body.values.find((v) => v.name === 'Натрий');
+		assert.deepEqual(sodium.previous, { display: '9.87', status: sodium.status });
+		const pdf = await s.request('GET', `${url}/9/pdf`);
+		assert.equal(pdf.status, 200);
+
+		await s.json('PATCH', url, { body: { edits: [{ mark, compareUpload: '999', compareMark: mark }] } });
+		const missing = (await s.json('GET', `${url}/9/values`)).body;
+		assert.deepEqual([missing.previous, missing.compareMissing], [null, true]);
+		assert.equal((await s.request('GET', `${url}/9/pdf`)).status, 200);
+		await s.json('PATCH', url, { body: { edits: [{ mark, compareUpload: '', compareMark: '' }] } });
+	});
+
 	test('общий PDF; ни одной отмеченной пробы — 409', async () => {
 		const all = await s.request('GET', `/api/uploads/${second.id}/pdf`);
 		assert.equal(all.status, 200);
@@ -391,6 +417,24 @@ describe('сервер: запуск, перенос данных, автооч�
 		fs.rmSync(dataDir, { recursive: true, force: true });
 	});
 
+	test('загрузка со сдвинутыми столбцами предупреждает', async () => {
+		const s = await startServer();
+		try {
+			await s.login();
+			assert.deepEqual((await s.upload()).body.labelChanges, []);
+			const shifted = await fixtureWith((sheet) => {
+				sheet.getCell('E1').value = 'Mg';
+				sheet.getCell('BN1').value = 'нитрат';
+			});
+			const res = await s.upload(shifted);
+			assert.equal(res.status, 201);
+			assert.deepEqual(res.body.labelChanges, [{ column: 'Results!E', name: 'Натрий', before: 'Na', after: 'Mg' }]);
+		} finally {
+			await s.stop();
+			fs.rmSync(s.dataDir, { recursive: true, force: true });
+		}
+	});
+
 	test('данные 2.0.0 переносятся при первом старте', async () => {
 		const dataDir = tempDir();
 		const dia = require('../defaults/dia.json').slice(0, 10);
@@ -402,7 +446,7 @@ describe('сервер: запуск, перенос данных, автооч�
 		try {
 			await s.login();
 			const settings = (await s.json('GET', '/api/settings')).body;
-			assert.deepEqual([settings.elements.length, settings.common.pribor], [10, 'Agilent']);
+			assert.deepEqual([settings.elements.length, settings.common.pribor], [13, 'Agilent']);
 			const uploads = (await s.json('GET', '/api/uploads')).body.uploads;
 			assert.deepEqual(uploads.map((u) => [u.name, u.uploadedAt]), [['Старый.xlsx', '2026-11-20T10:00:00.000Z']]);
 			const { samples } = (await s.json('GET', `/api/uploads/${uploads[0].id}/samples`)).body;

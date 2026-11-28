@@ -3,7 +3,8 @@
 const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
-const { SCALE, computeDia, num } = require('./report');
+const { SCALE, computeDia, isSection, hiddenWhenEmpty, num } = require('./report');
+const { cellKey, pairPrevious } = require('./samples');
 
 const root = path.join(__dirname, '..');
 const asset = (...p) => fs.readFileSync(path.join(root, ...p));
@@ -26,8 +27,17 @@ const FONT = {
 	bold: asset('fonts', 'FiraSans-Bold.ttf'),
 };
 
-const COLOR = { error: '#b3261e', text: '#3e3e3e', border: '#dadada', bar: '#252830', amber: '#ffb800', value: '#1f3fd1', white: '#ffffff' };
+const COLOR = {
+	error: '#b3261e', text: '#3e3e3e', muted: '#6b6e78', border: '#dadada', bar: '#252830', amber: '#ffb800',
+	value: '#1f3fd1', white: '#ffffff', warn: '#b4440f', section: '#f1f2f5',
+};
 const MARGIN = 20;
+const FOOTER_H = 18;
+const HEADER_H = 181;
+// Шапка по умолчанию: пустые поля в настройках печатают её, как до 2.2.0
+const DEFAULT_HEADER = ['ООО «Плазма-МС»', 'Масс-спектрометрия с индивидуально-связанной плазмой', 'Химическая лаборатория ПЛАЗМА-МС', 'plasma.ms@yandex.ru'];
+const DEFAULT_TITLE = 'Результаты анализа воды морского аквариума';
+const HEADER_LINES = 4;
 const ROW_H = 52;
 const CAP_W = 15 * 28 / 53;
 const CIRCLE = 20;
@@ -86,17 +96,29 @@ const fit = (doc, text, maxWidth) => {
 
 const fitAt = (doc, text, size, maxWidth, font = 'regular') => fit(doc.font(font).fontSize(size), text, maxWidth);
 
+// Строки реквизитов: не больше четырёх, пустые пропускаются; всё пусто — шапка по умолчанию
+const headerLines = (header) => {
+	const lines = String(header ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, HEADER_LINES);
+	return lines.length ? lines : DEFAULT_HEADER;
+};
+
+// В сплошном тексте (итог, сравнение) формулы печатаются символами: SO₄²⁻
+const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋' };
+const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻' };
+const plainText = (name) => richSegments(name)
+	.map((seg) => (seg.kind === 'normal' ? seg.text : [...seg.text].map((ch) => (seg.kind === 'sub' ? SUB : SUP)[ch] ?? ch).join('')))
+	.join('');
+
 const drawHeader = (doc, rep, x0, y0, width) => {
 	doc.image(IMG.logo, x0, y0, { width: 50, height: 67 });
 	doc.font('regular').fontSize(12).fillColor(COLOR.text);
-	['ООО «Плазма-МС»', 'Масс-спектрометрия с индивидуально-связанной плазмой', 'Химическая лаборатория ПЛАЗМА-МС', 'plasma.ms@yandex.ru']
-		.forEach((line, i) => doc.text(line, x0 + 62, y0 + 6 + i * 14, { lineBreak: false }));
+	headerLines(rep.header).forEach((line, i) => doc.text(fit(doc, line, width - 62), x0 + 62, y0 + 6 + i * 14, { lineBreak: false }));
 
 	let y = y0 + 72;
 	// графитовая плашка с янтарной линией — цвета сайта «Марисоль»
 	doc.rect(x0, y, width, 30).fill(COLOR.bar);
 	doc.rect(x0, y + 30, width, 3).fill(COLOR.amber);
-	centered(doc, 'Результаты анализа воды морского аквариума', x0 + width / 2, y + 8, { font: 'bold', size: 14, color: COLOR.white });
+	centered(doc, fitAt(doc, String(rep.title ?? '').trim() || DEFAULT_TITLE, 14, width - 20, 'bold'), x0 + width / 2, y + 8, { font: 'bold', size: 14, color: COLOR.white });
 	y += 33;
 
 	const rows = [
@@ -120,10 +142,7 @@ const drawHeader = (doc, rep, x0, y0, width) => {
 			doc.text(v, cx + half - 5 - doc.widthOfString(v), ry + 3, { lineBreak: false });
 		});
 	});
-	y += rowH * rows.length + 12;
-
-	centered(doc, 'океан', x0 + width * 0.95, y, { size: 10 });
-	return y + 20;
+	return y + rowH * rows.length + 12;
 };
 
 const drawRow = (doc, dia, calc, x0, y, width) => {
@@ -167,23 +186,179 @@ const drawRow = (doc, dia, calc, x0, y, width) => {
 	doc.text(ocean, x0 + c1 + c2 + 3, y + (ROW_H - oceanH) / 2, { width: c3 - 6, height: ROW_H - 4, align: 'center', ellipsis: true });
 };
 
-const drawReport = (doc, arrDia, { rep, read }) => {
-	const x0 = MARGIN, width = doc.page.width - 2 * MARGIN, bottom = doc.page.height - MARGIN;
-	let y = drawHeader(doc, rep, x0, MARGIN, width);
-	for (const dia of arrDia) {
-		if (y + ROW_H > bottom) {
-			doc.addPage();
-			y = MARGIN;
-		}
-		drawRow(doc, dia, computeDia(dia, read), x0, y, width);
-		// отступ из настроек: 0…300 pt, отрицательный налезал бы на строки выше
-		y += ROW_H + Math.min(Math.max(num(dia.margin), 0), 300);
-	}
+// A4 в pt: раскладка считается до первой страницы, когда doc.page ещё нет
+const PAGE = { width: 595.28, height: 841.89 };
+const LEGEND = 'Шкала — рекомендуемый диапазон (мин — макс). Зелёный — в диапазоне, жёлтый — вне его, '
+	+ 'пустой кружок — менее предела определения методики. «Океан» — содержание в природной морской воде.';
+
+// Итог пробы для начала отчёта: отклонения по тем же статусам, что на шкалах
+const deviations = (arrDia, results) => {
+	const list = (status) => arrDia
+		.map((dia, i) => ({ dia, calc: results[i] }))
+		.filter(({ calc }) => calc && calc.status === status)
+		.map(({ dia, calc }) => `${plainText(dia.name)} ${calc.display} ${dia.unit ?? ''}`.trim());
+	const high = list('high'), low = list('low');
+	const lines = [];
+	if (high.length) lines.push('Повышенное содержание: ' + high.join('; ') + '.');
+	if (low.length) lines.push('Пониженное содержание: ' + low.join('; ') + '.');
+	if (!lines.length) lines.push('Все измеренные показатели в пределах рекомендуемого диапазона.');
+	return lines;
 };
 
-// arrDia — настройки элементов; reports — [{ rep: шапка пробы, read: читатель ячеек пробы }].
+// «↑ 12 %» — изменение к прошлому анализу, если оба значения числа
+const change = (prev, cur) => {
+	if (!prev || prev.value == null || cur.value == null) return '—';
+	const diff = cur.value - prev.value;
+	if (diff === 0) return '=';
+	const arrow = diff > 0 ? '↑' : '↓';
+	if (prev.value === 0) return arrow;
+	const pct = Math.round(Math.abs(diff / prev.value) * 100);
+	return pct ? `${arrow} ${pct} %` : '≈';
+};
+
+// Блоки отчёта по порядку. h — высота, gap — пустое место после, keep — не отрывать от следующего,
+// continued — строка таблицы: на новой странице перед ней повторяется шапка таблицы
+const reportBlocks = (doc, arrDia, { rep, read, previous }, x0, width) => {
+	const results = arrDia.map((dia) => (isSection(dia) ? null : computeDia(dia, read)));
+	const blocks = [{ kind: 'header', h: HEADER_H, draw: (y) => drawHeader(doc, rep, x0, y, width) }];
+
+	const textBox = (kind, title, paragraphs, { legend = false } = {}) => {
+		const inner = width - 20;
+		let h = 8 + 16;
+		for (const p of paragraphs) h += doc.font('regular').fontSize(10).heightOfString(p, { width: inner }) + 3;
+		if (legend) h += doc.font('regular').fontSize(8).heightOfString(LEGEND, { width: inner }) + 4;
+		// блок длиннее страницы обрезается с «…», иначе раскладка не закончится
+		h = Math.min(h + 6, PAGE.height - 2 * MARGIN - FOOTER_H - 40);
+		blocks.push({
+			kind, h, gap: 10,
+			draw: (y) => {
+				doc.lineWidth(1).strokeColor(COLOR.border).rect(x0, y, width, h).stroke();
+				doc.rect(x0, y, 3, h).fill(COLOR.amber);
+				doc.font('bold').fontSize(11).fillColor(COLOR.text).text(title, x0 + 10, y + 8, { lineBreak: false });
+				let ty = y + 8 + 16;
+				for (const p of paragraphs) {
+					if (ty >= y + h - 10) break;
+					doc.font('regular').fontSize(10).fillColor(COLOR.text).text(p, x0 + 10, ty, { width: inner, height: y + h - ty - 4, ellipsis: true });
+					ty += doc.heightOfString(p, { width: inner }) + 3;
+				}
+				if (legend && ty < y + h - 8) doc.font('regular').fontSize(8).fillColor(COLOR.muted).text(LEGEND, x0 + 10, ty + 1, { width: inner });
+			},
+		});
+	};
+	textBox('summary', 'Итог', deviations(arrDia, results), { legend: true });
+	const comment = String(rep.comment ?? '').trim();
+	if (comment) textBox('comment', 'Заключение лаборатории', comment.split(/\r?\n/).filter((l) => l.trim()));
+
+	if (arrDia.length) blocks.push({ kind: 'ocean', h: 20, keep: true, draw: (y) => centered(doc, 'океан', x0 + width * 0.95, y, { size: 10 }) });
+	arrDia.forEach((dia, i) => {
+		if (isSection(dia)) {
+			blocks.push({
+				kind: 'section', h: 24, gap: 4, keep: true,
+				draw: (y) => {
+					doc.rect(x0, y, width, 24).fill(COLOR.section);
+					doc.rect(x0, y, 3, 24).fill(COLOR.amber);
+					doc.font('bold').fontSize(11).fillColor(COLOR.text).text(fitAt(doc, plainText(dia.name), 11, width - 20, 'bold'), x0 + 10, y + 6, { lineBreak: false });
+				},
+			});
+			return;
+		}
+		if (hiddenWhenEmpty(dia, results[i])) return;
+		// отступ из настроек: 0…300 pt, отрицательный налезал бы на строки выше
+		blocks.push({ kind: 'row', h: ROW_H, gap: Math.min(Math.max(num(dia.margin), 0), 300), draw: (y) => drawRow(doc, dia, results[i], x0, y, width) });
+	});
+
+	if (previous && previous.values) blocks.push(...comparisonBlocks(doc, arrDia, results, previous, x0, width));
+	return blocks;
+};
+
+// Таблица «было — стало» к выбранному лаборантом прошлому анализу; строки, где данных нет ни там ни там, не печатаются
+const comparisonBlocks = (doc, arrDia, results, previous, x0, width) => {
+	const current = arrDia.map((dia, i) => (isSection(dia) ? { name: dia.name, section: true } : { name: dia.name, cell: cellKey(dia), ...results[i] }));
+	const pairs = pairPrevious(current, previous.values);
+	const measured = (v) => v && v.status !== 'nodata' && v.status !== 'invalid';
+	const rows = arrDia.map((dia, i) => ({ dia, cur: current[i], prev: pairs[i] })).filter(({ cur, prev }) => !cur.section && (measured(cur) || measured(prev)));
+	if (!rows.length) return [];
+
+	const cols = [0.4, 0.18, 0.18, 0.12, 0.12].map((k) => k * width);
+	const at = (n) => x0 + cols.slice(0, n).reduce((a, b) => a + b, 0);
+	const cells = (y, values, { font = 'regular', colors = [] } = {}) => values.forEach((v, n) => {
+		doc.font(font).fontSize(9).fillColor(colors[n] || COLOR.text).text(fit(doc, v, cols[n] - 8), at(n) + 4, y + 3.5, { lineBreak: false });
+	});
+	const color = (v) => (v && (v.status === 'high' || v.status === 'low') ? COLOR.warn : COLOR.text);
+	const shown = (v) => (!v || v.status === 'invalid' ? '—' : v.status === 'nodata' ? 'нет данных' : v.display);
+	const date = previous.dateOtb || '—';
+	const title = `Сравнение с прошлым анализом: проба от ${date}, отчёт № ${previous.number || '—'}`;
+
+	const head = {
+		kind: 'compare-head', h: 16, keep: true,
+		draw: (y) => {
+			doc.rect(x0, y, width, 16).fill(COLOR.section);
+			cells(y, ['Показатель', `Ранее (${date})`, 'Сейчас', 'Ед. изм.', 'Изменение'], { font: 'medium' });
+		},
+	};
+	return [
+		{ kind: 'compare-title', h: 30, keep: true, draw: (y) => doc.font('bold').fontSize(11).fillColor(COLOR.text).text(fit(doc, title, width), x0, y + 10, { lineBreak: false }) },
+		head,
+		...rows.map(({ dia, cur, prev }) => ({
+			kind: 'compare-row', h: 15, continued: head,
+			draw: (y) => {
+				doc.lineWidth(0.5).strokeColor(COLOR.border).moveTo(x0, y + 15).lineTo(x0 + width, y + 15).stroke();
+				cells(y, [plainText(dia.name), shown(prev), shown(cur), dia.unit ?? '', change(prev, cur)], { colors: [COLOR.text, color(prev), color(cur)] });
+			},
+		})),
+	];
+};
+
+// Раскладка по страницам: блок, не влезающий до колонтитула, уходит на новую страницу вместе с теми,
+// от кого его нельзя отрывать; строка таблицы на новой странице получает шапку таблицы
+const paginate = (blocks) => {
+	const top = MARGIN, bottom = PAGE.height - MARGIN - FOOTER_H;
+	const pages = [[]];
+	let y = top;
+	blocks.forEach((block, i) => {
+		let need = block.h;
+		for (let j = i; blocks[j].keep && blocks[j + 1]; j++) need += blocks[j + 1].h;
+		if (y + need > bottom && y > top) {
+			pages.push([]);
+			y = top;
+			if (block.continued) {
+				pages.at(-1).push({ block: block.continued, y });
+				y += block.continued.h;
+			}
+		}
+		pages.at(-1).push({ block, y });
+		y += block.h + (block.gap || 0);
+	});
+	return pages;
+};
+
+// «Отчет № … · маркировка» слева, «стр. N из M» справа: выпавший из пачки лист видно, чей он
+const drawFooter = (doc, rep, n, total, x0, width) => {
+	const y = PAGE.height - MARGIN - 9;
+	const pageText = `стр. ${n} из ${total}`;
+	doc.font('regular').fontSize(8).fillColor(COLOR.muted);
+	const pageW = doc.widthOfString(pageText);
+	const left = [`Отчет № ${rep.number ?? ''}`.trim(), rep.mark].filter(Boolean).join(' · ');
+	doc.text(fit(doc, left, width - pageW - 20), x0, y, { lineBreak: false });
+	doc.text(pageText, x0 + width - pageW, y, { lineBreak: false });
+};
+
+// Отчёт пробы: сначала раскладка, чтобы колонтитул знал число страниц, потом рисование
+const drawReport = (doc, arrDia, report) => {
+	const x0 = MARGIN, width = PAGE.width - 2 * MARGIN;
+	const pages = paginate(reportBlocks(doc, arrDia, report, x0, width));
+	pages.forEach((items, n) => {
+		doc.addPage();
+		for (const { block, y } of items) block.draw(y);
+		drawFooter(doc, report.rep, n + 1, pages.length, x0, width);
+	});
+	return pages.length;
+};
+
+// arrDia — настройки элементов; reports — [{ rep: шапка пробы, read: читатель ячеек пробы,
+// previous: прошлый анализ для сравнения { dateOtb, number, values } или null }].
 // Каждый отчёт с новой страницы; между отчётами отдаём цикл событий, чтобы /healthz отвечал
-const renderReports = async ({ arrDia, reports, title }) => {
+const newDoc = (title) => {
 	const doc = new PDFDocument({
 		size: 'A4',
 		margin: MARGIN,
@@ -193,6 +368,18 @@ const renderReports = async ({ arrDia, reports, title }) => {
 	doc.registerFont('regular', FONT.regular);
 	doc.registerFont('medium', FONT.medium);
 	doc.registerFont('bold', FONT.bold);
+	return doc;
+};
+
+// Раскладка без рисования — для тестов: [[{ kind, y, h }]] по страницам
+const layoutReport = (arrDia, report) => {
+	const x0 = MARGIN, width = PAGE.width - 2 * MARGIN;
+	return paginate(reportBlocks(newDoc(''), arrDia, report, x0, width))
+		.map((items) => items.map(({ block, y }) => ({ kind: block.kind, y, h: block.h })));
+};
+
+const renderReports = async ({ arrDia, reports, title }) => {
+	const doc = newDoc(title);
 
 	const chunks = [];
 	const done = new Promise((resolve, reject) => {
@@ -202,7 +389,6 @@ const renderReports = async ({ arrDia, reports, title }) => {
 	});
 
 	for (const report of reports) {
-		doc.addPage();
 		drawReport(doc, arrDia, report);
 		await new Promise((r) => setImmediate(r));
 	}
@@ -210,6 +396,7 @@ const renderReports = async ({ arrDia, reports, title }) => {
 	return done;
 };
 
-const renderReport = ({ arrDia, rep, read }) => renderReports({ arrDia, reports: [{ rep, read }], title: `Отчет № ${rep.number ?? ''}`.trim() });
+const renderReport = ({ arrDia, rep, read, previous = null }) =>
+	renderReports({ arrDia, reports: [{ rep, read, previous }], title: `Отчет № ${rep.number ?? ''}`.trim() });
 
-module.exports = { renderReport, renderReports };
+module.exports = { renderReport, renderReports, layoutReport, deviations, change, headerLines, plainText, DEFAULT_HEADER, DEFAULT_TITLE };

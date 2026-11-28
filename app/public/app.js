@@ -22,11 +22,30 @@ const withId = (row) => ({ ...row, name: tagsToChars(row.name), _id: nextId++ })
 const withoutId = ({ _id, ...row }) => ({ ...row, name: charsToTags(row.name) });
 const json = (v) => JSON.stringify(v);
 const NUMBER = /^\s*-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?\s*$/;
-const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include'];
+const SAMPLE_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'include', 'comment', 'compareUpload', 'compareMark'];
 const TABS = ['history', 'upload', 'elements'];
 const tabFromHash = () => TABS.find((t) => location.hash === '#' + t) || 'history';
 const PLURAL = new Intl.PluralRules('ru');
 const SAMPLE_WORDS = { one: 'проба', few: 'пробы', many: 'проб', other: 'пробы' };
+const DATE = /^(\d{2})\.(\d{2})\.(\d{4})$/;
+const MAX_IMPORT_BYTES = 1024 * 1024;
+const FILTER_OPTIONS = {
+	all: 'все пробы',
+	included: 'отмеченные для выгрузки',
+	out: 'вне нормы',
+	noVolume: 'без объёма',
+	nodata: 'с «нет данных»',
+	invalid: 'с ошибкой настроек',
+};
+// Пробы, которые стоит проверить перед выгрузкой: ключ фильтра → условие
+const FILTER_TESTS = {
+	all: () => true,
+	included: (s, f) => f.include,
+	out: (s) => s.counts.high + s.counts.low > 0,
+	noVolume: (s, f) => !String(f.obem ?? '').trim(),
+	nodata: (s) => s.counts.nodata > 0,
+	invalid: (s) => s.counts.invalid > 0,
+};
 const WARNINGS = {
 	'bad-template': 'Строка-шаблон должна быть номером строки, например 4.',
 	'sheet-missing': 'В файле нет листа «{sheet}». Проверьте лист на вкладке «Новая загрузка».',
@@ -82,9 +101,13 @@ createApp({
 		dirtyMarks: new Set(),
 		save: { state: 'idle', error: '', timer: null, pending: null, queued: false, retry: 0, conflict: false },
 		sessionExpired: false,
-		upload: { busy: false, name: '', error: '' },
+		upload: { busy: false, name: '', error: '', labelChanges: [] },
 		pdf: { busy: '', error: '' },
-		values: { sample: null, rows: [], error: '', loading: false },
+		values: { sample: null, rows: [], error: '', loading: false, previous: null, compareMissing: false },
+		compare: { uploadId: '', samples: [], loading: false, error: '' },
+		filter: { query: '', kind: 'all' },
+		filterOptions: FILTER_OPTIONS,
+		headerDefaults: { header: '', title: '' },
 		dropOver: false,
 		drag: { from: null, over: null },
 		newName: '',
@@ -126,8 +149,46 @@ createApp({
 		includedCount() {
 			return this.samples.filter((s) => this.sampleFields[s.mark] && this.sampleFields[s.mark].include).length;
 		},
+		visibleSamples() {
+			const query = this.filter.query.trim().toLowerCase();
+			const test = FILTER_TESTS[this.filter.kind] || FILTER_TESTS.all;
+			return this.samples.filter((s) => {
+				const f = this.sampleFields[s.mark];
+				if (!f || !test(s, f)) return false;
+				return !query || [s.mark, f.number, f.zakaz4ik].some((v) => String(v ?? '').toLowerCase().includes(query));
+			});
+		},
 		allIncluded() {
-			return this.samples.length > 0 && this.includedCount === this.samples.length;
+			return this.visibleSamples.length > 0 && this.visibleSamples.every((s) => this.sampleFields[s.mark].include);
+		},
+		// Сводка по отмеченным пробам: что уйдёт клиенту неполным
+		checks() {
+			const included = this.samples.filter((s) => this.sampleFields[s.mark] && this.sampleFields[s.mark].include);
+			const count = (kind) => included.filter((s) => FILTER_TESTS[kind](s, this.sampleFields[s.mark])).length;
+			return [
+				{ kind: 'noVolume', text: 'без объёма' },
+				{ kind: 'nodata', text: 'с «нет данных»' },
+				{ kind: 'invalid', text: 'с ошибкой настроек' },
+			].map((c) => ({ ...c, n: count(c.kind) })).filter((c) => c.n).map((c) => ({ kind: c.kind, text: `${c.text} — ${c.n}` }));
+		},
+		elementCount() {
+			return this.arrDiagram.filter((d) => d.kind !== 'section').length;
+		},
+		headerLineCount() {
+			return String(this.common.header ?? '').split('\n').filter((l) => l.trim()).length;
+		},
+		labels() {
+			return (this.sampleData && this.sampleData.labels) || {};
+		},
+		compareChoices() {
+			const sample = this.values.sample;
+			if (!sample) return [];
+			const client = String(this.sampleFields[sample.mark]?.zakaz4ik ?? '').trim().toLowerCase();
+			const self = String(this.compare.uploadId) === String(this.uploadId);
+			return this.compare.samples
+				.filter((s) => !(self && s.mark === sample.mark))
+				.map((s) => ({ mark: s.mark, same: !!client && String(s.zakaz4ik ?? '').trim().toLowerCase() === client }))
+				.sort((a, b) => b.same - a.same);
 		},
 		warningText() {
 			const w = this.sampleData && this.sampleData.warning;
@@ -180,6 +241,7 @@ createApp({
 
 	methods: {
 		applySettings(s) {
+			if (s.headerDefaults) this.headerDefaults = s.headerDefaults;
 			this.common = s.common;
 			this.commonRev = s.commonRev;
 			this.arrDiagram = s.elements.map(withId);
@@ -358,6 +420,32 @@ createApp({
 		isNum(v) {
 			return v === '' || v == null || NUMBER.test(String(v));
 		},
+		isDate(v) {
+			const m = DATE.exec(String(v ?? '').trim());
+			if (!String(v ?? '').trim()) return true;
+			if (!m) return false;
+			const d = new Date(Date.UTC(+m[3], m[2] - 1, +m[1]));
+			return d.getUTCDate() === +m[1] && d.getUTCMonth() === m[2] - 1;
+		},
+		dateHint(v, required) {
+			if (!this.isDate(v)) return 'Нужна дата вида 28.11.2026';
+			return required && !String(v ?? '').trim() ? 'Пусто — в PDF дата отчёта будет пустой' : '';
+		},
+		setToday() {
+			const d = new Date();
+			const pad = (n) => String(n).padStart(2, '0');
+			this.common.date = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+		},
+		labelOf(item) {
+			return this.labels[`${item.page}!${String(item.col ?? '').trim().toUpperCase()}`] || '';
+		},
+		clearFilter() {
+			this.filter.query = '';
+			this.filter.kind = 'all';
+		},
+		shownValue(v) {
+			return v.status === 'nodata' ? '—' : v.status === 'invalid' ? '' : v.display;
+		},
 		isDigits(v) {
 			return v === '' || v == null || /^(?:[1-9]|1[0-5])$/.test(String(v));
 		},
@@ -386,7 +474,7 @@ createApp({
 		},
 		toggleAll() {
 			const include = !this.allIncluded;
-			for (const s of this.samples) {
+			for (const s of this.visibleSamples) {
 				this.sampleFields[s.mark].include = include;
 				this.dirtyMarks.add(s.mark);
 			}
@@ -531,18 +619,57 @@ createApp({
 
 		async openValues(sample, event) {
 			this.valuesOpener = event.currentTarget;
-			this.values = { sample, rows: [], error: '', loading: true };
+			this.values = { sample, rows: [], error: '', loading: true, previous: null, compareMissing: false };
+			this.compare = { uploadId: this.sampleFields[sample.mark].compareUpload || '', samples: [], loading: false, error: '' };
 			this.$refs.valuesDialog.showModal();
+			if (this.compare.uploadId) this.loadCompareSamples();
+			await this.loadValues();
+		},
+		async loadValues() {
+			const sample = this.values.sample;
+			this.values.loading = true;
+			this.values.error = '';
 			try {
 				if (!(await this.saveNow())) throw new Error('изменения не сохранились (' + this.save.error + ')');
 				const data = await api('GET', `${this.uploadBase}/samples/${sample.row}/values?${this.settingsQuery}`);
-				this.values.rows = data.values;
+				if (this.values.sample !== sample) return;
+				Object.assign(this.values, { rows: data.values, previous: data.previous, compareMissing: data.compareMissing });
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
 				this.values.error = 'Не удалось посчитать: ' + e.message;
 			} finally {
 				this.values.loading = false;
 			}
+		},
+		// Пробы загрузки, с которой сравниваем: ★ — тот же заказчик
+		async loadCompareSamples() {
+			const id = this.compare.uploadId;
+			this.compare.loading = true;
+			this.compare.error = '';
+			try {
+				const data = await api('GET', `/api/uploads/${id}/samples?settings=snapshot`);
+				if (this.compare.uploadId === id) this.compare.samples = data.samples;
+			} catch (e) {
+				if (e instanceof AuthError) this.sessionExpired = true;
+				this.compare.error = 'Пробы загрузки не прочитаны: ' + e.message;
+			} finally {
+				this.compare.loading = false;
+			}
+		},
+		pickCompareUpload(id) {
+			this.compare.uploadId = id;
+			this.compare.samples = [];
+			const fields = this.sampleFields[this.values.sample.mark];
+			if (fields.compareMark) this.setCompare('');
+			if (id) this.loadCompareSamples();
+		},
+		setCompare(mark) {
+			const sample = this.values.sample;
+			const fields = this.sampleFields[sample.mark];
+			fields.compareUpload = mark ? String(this.compare.uploadId) : '';
+			fields.compareMark = mark;
+			this.touchSample(sample.mark);
+			this.loadValues();
 		},
 		closeValues() {
 			this.$refs.valuesDialog.close();
@@ -564,6 +691,7 @@ createApp({
 		},
 		async sendExcel(file) {
 			this.upload.error = '';
+			this.upload.labelChanges = [];
 			if (!/\.xlsx$/i.test(file.name)) {
 				this.upload.error = `«${file.name}» не подходит: нужен файл Excel с расширением .xlsx`;
 				return;
@@ -582,8 +710,10 @@ createApp({
 				});
 				this.applyUploads(await api('GET', '/api/uploads'));
 				await this.selectUpload(data.upload.id);
+				this.upload.labelChanges = data.labelChanges || [];
 				this.setTab('history');
-				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`);
+				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`
+					+ (this.upload.labelChanges.length ? '. Внимание: подписи столбцов изменились' : ''));
 				if (data.removed) this.showToast(`Автоочистка удалила старых загрузок: ${data.removed}`);
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
@@ -599,11 +729,51 @@ createApp({
 			const last = this.arrDiagram[this.arrDiagram.length - 1] || {};
 			this.arrDiagram.push(withId({
 				name, page: last.page || 'Results', col: 'B', row: '4', factor: '1',
-				unit: last.unit || 'мг/л', min: '0', max: '1000', ocean: '', margin: '0', digits: '',
+				unit: last.unit || 'мг/л', min: '0', max: '1000', ocean: '', margin: '0', digits: '', kind: '', optional: '',
 			}));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
 			nextTick(() => document.getElementById('col-' + id)?.focus());
+		},
+		// Раздел — заголовок группы в PDF; добавляется в конец, на место его ставят перетаскиванием
+		addSection() {
+			const name = this.newName.trim();
+			if (!name) return;
+			this.arrDiagram.push(withId({ name, page: '', col: '', row: '', factor: '', unit: '', min: '', max: '', ocean: '', margin: '0', digits: '', kind: 'section', optional: '' }));
+			this.newName = '';
+			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
+			nextTick(() => document.getElementById('handle-' + id)?.focus());
+			this.say(`Раздел ${name} добавлен в конец списка`);
+		},
+		exportElements() {
+			const day = new Date().toISOString().slice(0, 10).replaceAll('-', '_');
+			const link = Object.assign(document.createElement('a'), {
+				href: URL.createObjectURL(new Blob([JSON.stringify(this.arrDiagram.map(withoutId), null, '\t')], { type: 'application/json' })),
+				download: `пороги_${day}.json`,
+			});
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+		},
+		// Пороги из файла заменяют текущие целиком; «Вернуть» в уведомлении откатывает замену
+		async importElements(e) {
+			const file = e.target.files[0];
+			e.target.value = '';
+			if (!file) return;
+			try {
+				if (file.size > MAX_IMPORT_BYTES) throw new Error('файл больше 1 МБ');
+				const list = JSON.parse(await file.text());
+				if (!Array.isArray(list) || !list.length || list.length > 500 || !list.every((d) => d && typeof d === 'object' && typeof d.name === 'string')) {
+					throw new Error('нужен список элементов, как в «Скачать пороги»');
+				}
+				const before = this.arrDiagram;
+				this.arrDiagram = list.map((d) => withId(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v == null ? '' : String(v)]))));
+				this.showToast(`Загружено строк: ${list.length}`, () => {
+					this.arrDiagram = before;
+					this.toast = null;
+				});
+			} catch (err) {
+				this.showToast('Пороги не загружены: ' + (err instanceof SyntaxError ? 'файл не JSON' : err.message));
+			}
 		},
 		removeRow(index) {
 			const [row] = this.arrDiagram.splice(index, 1);

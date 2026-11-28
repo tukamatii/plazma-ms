@@ -121,3 +121,14 @@ test('computeDia читает ячейку элемента', () => {
 	computeDia(dia({ page: 'Лист', col: 'BK', row: '3' }), (...args) => calls.push(args));
 	assert.deepEqual(calls, [['Лист', 'BK', '3']]);
 });
+
+test('computeDia: пустой минимум — только верхний предел, «пониженного» не бывает', () => {
+	for (const min of ['', ' ', undefined]) {
+		const low = computeDia(dia({ min, max: '5' }), cell(0.3));
+		assert.equal(low.status, 'ok', JSON.stringify(min));
+		assert.ok(inScale(low.scale));
+		assert.equal(computeDia(dia({ min, max: '5' }), cell(7)).status, 'high');
+	}
+	assert.equal(computeDia(dia({ min: '', max: '' }), cell(1)).status, 'invalid');
+	assert.equal(computeDia(dia({ min: '0.5', max: '5' }), cell(0.3)).status, 'low');
+});

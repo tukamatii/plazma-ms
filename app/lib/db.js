@@ -5,12 +5,17 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 3;
-const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits'];
-const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow'];
-const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem'];
+const SCHEMA_VERSION = 4;
+const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits', 'kind', 'optional'];
+const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
+const EDIT_FIELDS = ['number', 'zakaz4ik', 'dateOtb', 'obem', 'comment', 'compareUpload', 'compareMark'];
+const MAX_COMMENT = 2000;
 const MAX_ELEMENTS = 500;
 const MAX_TEXT = 500;
+// Нитрат, нитрит и аммоний (2.1.1): столбцы Excel, которые лаборатория дописывает сама
+const NUTRIENT_COLS = ['BN', 'BO', 'BP'];
+const NUTRIENTS_ADDED = 'nutrients-added';
+const NUTRIENTS_OPTIONAL = 'nutrients-optional';
 
 class ConflictError extends Error {
 	constructor(part) {
@@ -19,7 +24,7 @@ class ConflictError extends Error {
 	}
 }
 
-const text = (v) => (v == null ? '' : String(v).slice(0, MAX_TEXT));
+const text = (v, max = MAX_TEXT) => (v == null ? '' : String(v).slice(0, max));
 const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, text(obj[f])]));
 const cleanElements = (list) => list.slice(0, MAX_ELEMENTS).map((d) => pick(d, ELEMENT_FIELDS));
 const cleanName = (name) => String(name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 200) || 'upload.xlsx';
@@ -68,6 +73,9 @@ const SCHEMA = `
 		zakaz4ik TEXT,
 		dateOtb TEXT,
 		obem TEXT,
+		comment TEXT,
+		compareUpload TEXT,
+		compareMark TEXT,
 		skip INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (upload_id, mark)
 	);
@@ -76,14 +84,17 @@ const SCHEMA = `
 `;
 
 // Схема 2 бывает двух видов: в 2.1.2 — номера отчётов, в 2.2.0-rc — число проб и удалённые
-// пробы. Переход на 3 добавляет только то, чего в базе нет, и годится для 1 и обеих 2
+// пробы; 3 — всё это вместе; 4 — заключение и выбранный прошлый анализ у правки пробы.
+// Переход на 4 добавляет только то, чего в базе нет, и годится для 1, обеих 2 и 3
 const upgradeSql = (db) => {
 	const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
-	const uploadColumns = new Set(db.prepare('PRAGMA table_info(uploads)').all().map((c) => c.name));
+	const columns = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+	const uploadColumns = columns('uploads'), editColumns = columns('sample_edits');
 	return [
 		uploadColumns.has('sample_count') ? '' : 'ALTER TABLE uploads ADD COLUMN sample_count INTEGER;',
 		tables.has('deleted_samples') ? '' : DELETED_SAMPLES,
 		tables.has('sample_numbers') ? '' : NUMBERS_TABLE,
+		...['comment', 'compareUpload', 'compareMark'].map((c) => (editColumns.has(c) ? '' : `ALTER TABLE sample_edits ADD COLUMN ${c} TEXT;`)),
 	].join('');
 };
 
@@ -93,7 +104,7 @@ const openDatabase = (file) => {
 	db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 	const version = db.prepare('PRAGMA user_version').get().user_version;
 	if (version === 0) db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
-	else if (version === 1 || version === 2) {
+	else if (version >= 1 && version < SCHEMA_VERSION) {
 		db.exec('BEGIN IMMEDIATE');
 		try {
 			db.exec(`${upgradeSql(db)} PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -205,6 +216,36 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return revs;
 	});
 
+	// Новые строки из defaults попадают и в уже сохранённые элементы, один раз: метка в settings
+	// не даёт вернуть строку, которую лаборант потом удалил. Ячейку, которую уже читает другая
+	// строка, не дублируем. Снимки архивных загрузок не трогаем — с ними уходили их отчёты.
+	// Вторая метка — флаг «без данных не печатать в PDF» у этих строк: базы, где строки уже
+	// добавили без него (2.2.0-rc), получают его тоже один раз
+	const addNutrients = () => transaction(() => {
+		const marked = (key) => !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key);
+		if (marked(NUTRIENTS_OPTIONAL)) return;
+		const { value: saved, rev } = readSetting('elements');
+		const cell = (e) => `${e.page}!${String(e.col).trim().toUpperCase()}${String(e.row).trim()}`;
+		const nutrients = (readJson(path.join(defaultsDir, 'dia.json'), null) || []).filter((e) => NUTRIENT_COLS.includes(e.col));
+		let elements = saved;
+		if (!marked(NUTRIENTS_ADDED)) {
+			const used = new Set(elements.map(cell));
+			const added = nutrients.filter((e) => !used.has(cell(e)));
+			if (added.length && elements.length + added.length <= MAX_ELEMENTS) {
+				const phosphate = elements.findIndex((e) => cell(e) === 'Results!BL3');
+				const at = phosphate === -1 ? elements.length : phosphate + 1;
+				elements = [...elements.slice(0, at), ...added, ...elements.slice(at)];
+			}
+		}
+		const cells = new Set(nutrients.map(cell));
+		elements = elements.map((e) => (cells.has(cell(e)) && !e.optional ? { ...e, optional: '1' } : e));
+		if (JSON.stringify(elements) !== JSON.stringify(saved)) writeSetting('elements', cleanElements(elements), rev);
+		const mark = db.prepare('INSERT OR IGNORE INTO settings (key, value, rev) VALUES (?, ?, 1)');
+		mark.run(NUTRIENTS_ADDED, '1');
+		mark.run(NUTRIENTS_OPTIONAL, '1');
+	});
+	addNutrients();
+
 	const META_COLUMNS = 'id, name, uploaded_at, size, snapshot IS NOT NULL AS has_snapshot, sample_count';
 	const uploadMeta = (row, currentId) => ({
 		id: row.id,
@@ -266,8 +307,8 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		if (previous) {
 			const { elements, common } = getSettings();
 			db.prepare('UPDATE uploads SET snapshot = ? WHERE id = ?').run(JSON.stringify({ elements, common }), previous);
-			db.prepare(`INSERT INTO sample_edits (upload_id, mark, number, zakaz4ik, dateOtb, obem, skip)
-				SELECT ?, mark, number, zakaz4ik, dateOtb, obem, skip FROM sample_edits
+			db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')}, skip)
+				SELECT ?, mark, ${EDIT_FIELDS.join(', ')}, skip FROM sample_edits
 				WHERE upload_id = ? AND mark IN (SELECT value FROM json_each(?))`).run(id, previous, JSON.stringify(marks));
 			db.prepare(`INSERT INTO sample_numbers (upload_id, mark, number)
 				SELECT ?, mark, number FROM sample_numbers
@@ -307,16 +348,15 @@ const openStore = ({ dataDir, defaultsDir }) => {
 		return edits;
 	};
 
-	// edit: { mark, number, zakaz4ik, dateOtb, obem, skip }; null в поле — значение по умолчанию.
-	// Правка без отличий от умолчаний удаляется, чтобы не копилась
+	// edit: { mark, number, zakaz4ik, dateOtb, obem, comment, compareUpload, compareMark, skip };
+	// null в поле — значение по умолчанию. Правка без отличий от умолчаний удаляется, чтобы не копилась
 	const saveEdits = (uploadId, edits) => transaction(() => {
-		const upsert = db.prepare(`INSERT INTO sample_edits (upload_id, mark, number, zakaz4ik, dateOtb, obem, skip)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (upload_id, mark) DO UPDATE SET number = excluded.number, zakaz4ik = excluded.zakaz4ik,
-				dateOtb = excluded.dateOtb, obem = excluded.obem, skip = excluded.skip`);
+		const upsert = db.prepare(`INSERT INTO sample_edits (upload_id, mark, ${EDIT_FIELDS.join(', ')}, skip)
+			VALUES (?, ?, ${EDIT_FIELDS.map(() => '?').join(', ')}, ?)
+			ON CONFLICT (upload_id, mark) DO UPDATE SET ${EDIT_FIELDS.map((f) => `${f} = excluded.${f}`).join(', ')}, skip = excluded.skip`);
 		const remove = db.prepare('DELETE FROM sample_edits WHERE upload_id = ? AND mark = ?');
 		for (const edit of edits) {
-			const values = EDIT_FIELDS.map((f) => (edit[f] == null ? null : text(edit[f])));
+			const values = EDIT_FIELDS.map((f) => (edit[f] == null ? null : text(edit[f], f === 'comment' ? MAX_COMMENT : MAX_TEXT)));
 			if (values.every((v) => v === null) && !edit.skip) remove.run(uploadId, edit.mark);
 			else upsert.run(uploadId, edit.mark, ...values, edit.skip ? 1 : 0);
 		}
