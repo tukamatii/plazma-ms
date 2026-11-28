@@ -183,7 +183,7 @@ sudo install -d -o user -g user /opt/plazma-dev
 sudo install -d -o 1000 -g 1000 /opt/plazma-dev/data
 ```
 
-С рабочей машины:
+С рабочей машины, из ветки `dev` (dev-стенд выкладывается только из неё):
 
 ```bash
 cp .env.dev.example .env.dev   # свой пароль и SESSION_SECRET, не как в проде
