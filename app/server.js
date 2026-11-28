@@ -445,7 +445,7 @@ const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.typ
 	.set('Content-Disposition', `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`)
 	.send(buffer);
 const BUSY_TEXT = 'Сейчас собираются другие отчёты. Попробуйте через минуту.';
-const NOTHING_TEXT = 'Ни одна проба не отмечена для выгрузки.';
+const NOTHING_TEXT = 'Ни одна проба не отмечена для общего PDF и ZIP.';
 const baseName = (meta) => meta.name.replace(/\.xlsx$/i, '');
 // «2026_11_28_ДЗ_1М18.11.2026 Точаев»: дата выгрузки по Москве, контейнер живёт в UTC
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
