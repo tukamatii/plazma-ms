@@ -460,7 +460,7 @@
 				</table>
 			</div>
 			<div class="element-problems" v-if="elementProblems.list.length" role="region" aria-label="Ошибки в порогах">
-				<p><b>Проверьте пороги — в отчётах эти элементы печатаются как «ошибка в настройках»:</b></p>
+				<p><b>Проверьте пороги — с такими настройками отчёт печатает «ошибка в настройках», «нет данных» или не то место в PDF:</b></p>
 				<ul>
 					<li v-for="p in elementProblems.list" :key="p.id"><button class="link-btn" type="button" @click="focusProblem(p)">{{ p.name }}</button>: {{ p.text }}</li>
 				</ul>
