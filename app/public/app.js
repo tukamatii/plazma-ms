@@ -418,6 +418,7 @@ createApp({
 			Object.assign(this.counter, { year, next }, editing ? {} : { input: String(next), error: '' });
 		},
 		async renumberSamples() {
+			if (this.renumber.busy) return;
 			const first = reportNumber(this.renumber.input);
 			if (!first) {
 				this.renumber.error = 'Целое число от 1 до 99999';
@@ -488,6 +489,14 @@ createApp({
 			this.tab = tab;
 			this.updateUrl();
 		},
+		goTab(index) {
+			const next = TABS.at(index);
+			this.setTab(next);
+			nextTick(() => this.$refs['tab-' + next]?.focus());
+		},
+		focusUploadTitle() {
+			nextTick(() => document.getElementById('upload-title')?.focus());
+		},
 		switchTab(dir) {
 			const next = TABS[(TABS.indexOf(this.tab) + dir + TABS.length) % TABS.length];
 			this.setTab(next);
@@ -506,6 +515,8 @@ createApp({
 			this.showDeleted = false;
 			this.updateUrl();
 			await this.loadSamples();
+			// на узком экране пробы под списком загрузок: без прокрутки кажется, что ничего не произошло
+			if (matchMedia('(max-width: 760px)').matches) nextTick(() => document.getElementById('upload-title')?.scrollIntoView({ block: 'start' }));
 		},
 		async setSettingsMode(mode, event) {
 			if (!(await this.saveNow())) {
@@ -526,6 +537,7 @@ createApp({
 				this.applyUploads(await api('GET', '/api/uploads'));
 				this.say(`Загрузка ${upload.name} удалена`);
 				await this.selectUpload(this.uploads[0].id);
+				this.focusUploadTitle();
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
 				this.showToast('Не удалено: ' + e.message);
@@ -539,15 +551,15 @@ createApp({
 		// Удаление сразу уходит на сервер; uploadId запоминается, чтобы «Вернуть» сработало,
 		// даже если специалист уже открыл другую загрузку
 		async deleteSample(sample) {
-			const uploadId = this.uploadId, index = this.samples.indexOf(sample);
+			const uploadId = this.uploadId, visibleIndex = this.visibleSamples.indexOf(sample);
 			const label = sample.mark || 'стр. ' + sample.row;
 			try {
 				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/delete`, { mark: sample.mark });
 				this.setSampleCount(uploadId, sampleCount);
 				this.markDeleted(uploadId, sample, true);
-				const next = this.samples[index] || this.samples[index - 1];
-				nextTick(() => document.getElementById(next ? 'del-' + next.row : 'toggle-deleted')?.focus());
-				this.say(`Проба ${label} удалена`);
+				// соседняя карточка из видимых под фильтром; нет её — поиск или «Показать удалённые»
+				const visible = this.visibleSamples, next = visible[Math.min(visibleIndex, visible.length - 1)];
+				nextTick(() => (document.getElementById(next ? 'del-' + next.row : 'sample-search') || document.getElementById('toggle-deleted'))?.focus());
 				this.showToast(`Проба ${label} удалена`, () => {
 					this.toast = null;
 					this.restoreSample(sample, uploadId);
@@ -562,7 +574,9 @@ createApp({
 			try {
 				const { sampleCount } = await api('POST', `/api/uploads/${uploadId}/samples/${sample.row}/restore`, { mark: sample.mark });
 				this.setSampleCount(uploadId, sampleCount);
-				if (this.markDeleted(uploadId, sample, false)) nextTick(() => document.getElementById('del-' + sample.row)?.focus());
+				if (this.markDeleted(uploadId, sample, false)) {
+					nextTick(() => (document.getElementById('del-' + sample.row) || document.getElementById('toggle-deleted'))?.focus());
+				}
 				this.say(`Проба ${label} возвращена`);
 			} catch (e) {
 				if (e instanceof AuthError) this.sessionExpired = true;
@@ -627,6 +641,7 @@ createApp({
 		clearFilter() {
 			this.filter.query = '';
 			this.filter.kind = 'all';
+			nextTick(() => document.getElementById('sample-search')?.focus());
 		},
 		shownValue(v) {
 			return v.status === 'nodata' ? '—' : v.status === 'invalid' ? '' : v.display;
@@ -780,6 +795,8 @@ createApp({
 
 		// окно открываем сразу в обработчике клика, иначе браузер заблокирует его как всплывающее
 		async openPdf(url, busyKey) {
+			// кнопки на время работы aria-disabled, а не disabled: фокус остаётся, повтор гасим здесь
+			if (this.pdf.busy) return;
 			this.pdf.error = '';
 			const win = window.open('', '_blank');
 			if (win) win.document.title = win.document.body.textContent = 'Готовлю отчёт…';
@@ -803,6 +820,7 @@ createApp({
 			this.openPdf(`${this.uploadBase}/pdf`, 'all');
 		},
 		async downloadZip() {
+			if (this.pdf.busy) return;
 			this.pdf.error = '';
 			this.pdf.busy = 'zip';
 			try {
@@ -991,6 +1009,7 @@ createApp({
 				this.datesToCheck = hadUploads;
 				this.upload.labelChanges = data.labelChanges || [];
 				this.setTab('history');
+				this.focusUploadTitle();
 				this.say(`Файл ${file.name} загружен, проб: ${this.samples.length}`
 					+ (this.upload.labelChanges.length ? '. Внимание: подписи столбцов изменились' : ''));
 				if (data.removed) this.showToast(`Автоочистка удалила старых загрузок: ${data.removed}`);
