@@ -619,7 +619,6 @@ createApp({
 			if (this.rangeBad(item)) add('min', 'минимум больше максимума');
 			if (!this.isNum(item.factor)) add('factor', 'множитель — не число');
 			if (!this.isDigits(item.digits)) add('digits', 'знач. цифр — целое от 1 до 15 или пусто');
-			if (!this.isNum(item.margin) || Number(String(item.margin || 0).replace(',', '.')) < 0 || Number(String(item.margin || 0).replace(',', '.')) > 300) add('margin', 'отступ — число от 0 до 300');
 			return problems;
 		},
 		focusProblem(p) {
@@ -1080,7 +1079,7 @@ createApp({
 			this.arrDiagram.push(withId({
 				// столбец и максимум пустые: до настройки элемент — «ошибка настроек», а не чужие числа из B4
 				name, page: last.page || 'Results', col: '', row: last.row || '4', factor: '1',
-				unit: last.unit || 'мг/л', min: '0', max: '', ocean: '', margin: '0', digits: '', kind: '', optional: '',
+				unit: last.unit || 'мг/л', min: '0', max: '', ocean: '', digits: '', kind: '', optional: '',
 			}));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
@@ -1090,7 +1089,7 @@ createApp({
 		addSection() {
 			const name = this.newName.trim();
 			if (!name) return;
-			this.arrDiagram.push(withId({ name, page: '', col: '', row: '', factor: '', unit: '', min: '', max: '', ocean: '', margin: '0', digits: '', kind: 'section', optional: '' }));
+			this.arrDiagram.push(withId({ name, page: '', col: '', row: '', factor: '', unit: '', min: '', max: '', ocean: '', digits: '', kind: 'section', optional: '' }));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;
 			nextTick(() => document.getElementById('handle-' + id)?.focus());

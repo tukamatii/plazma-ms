@@ -148,6 +148,13 @@ test('правки: только отличия, пустая правка уд�
 	assert.equal(store.getEdits(id).size, 0);
 });
 
+test('отступ из старых порогов не хранится', (t) => {
+	const store = open(t);
+	const s = store.getSettings();
+	store.saveSettings({ elements: s.elements.map((e, i) => (i === 0 ? { ...e, margin: '10' } : e)), elementsRev: s.elementsRev });
+	assert.ok(!('margin' in store.getSettings().elements[0]));
+});
+
 test('снимок: пороги прошлой загрузки не заменяются текущими', (t) => {
 	const store = open(t);
 	const setMax = (max) => {

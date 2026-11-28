@@ -48,14 +48,18 @@ test('формулы в названиях и статусы без данных
 	const arrDia = [
 		{ ...elements[0], name: 'SO<sub>4</sub><sup>2-</sup> очень длинное название элемента, которое не влезает в столбец' },
 		{ ...elements[0], min: 'x' },
-		{ ...elements[0], margin: '-50' },
-		{ ...elements[0], margin: '9999' },
 	];
 	const values = [11, null, '< 0.1', 1e9];
 	let i = 0;
 	const pdf = await renderReport({ arrDia, rep: rep(1), read: () => values[i++ % values.length] });
 	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
-	assert.equal(pages(pdf), 1, 'отрицательный отступ не уводит строки вверх, огромный обрезается до 300 pt');
+	assert.equal(pages(pdf), 1);
+});
+
+test('отступ из старых порогов не даёт пустого места после строки', () => {
+	const pages = layoutReport([{ ...elements[0], margin: '300' }, elements[1]], { rep: rep(1), read });
+	const rows = pages.flat().filter((b) => b.kind === 'row');
+	assert.equal(rows[1].y - rows[0].y, rows[0].h);
 });
 
 const BOTTOM = 841.89 - 20 - 18;

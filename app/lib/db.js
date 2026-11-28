@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SCHEMA_VERSION = 5;
-const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'margin', 'digits', 'kind', 'optional'];
+const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'digits', 'kind', 'optional'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
 // у архива правятся только поля шапки отчёта; поиск проб снимка остаётся как был
 const ARCHIVE_COMMON_FIELDS = ['date', 'dataAnalize', 'pribor'];
