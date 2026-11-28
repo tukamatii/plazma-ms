@@ -61,6 +61,33 @@ test('computeDia: множитель и округление до 3 знаков
 	assert.equal(computeDia(dia({ factor: '2,5', min: '0', max: '100' }), cell('4')).display, '10');
 });
 
+test('computeDia: значащие цифры — округление половины от нуля, ноли в конце, без экспоненты', () => {
+	const shown = (value, digits = '3') => computeDia(dia({ min: '0', max: '100000', digits }), cell(value)).display;
+	const cases = [[222.56, '223'], [147.66, '148'], [1234.567, '1230'], [99.96, '100'], [2.001, '2.00'], [0.012345, '0.0123'], [2.675, '2.68'], [0, '0'], [222.5, '223']];
+	for (const [value, expected] of cases) assert.equal(shown(value), expected, String(value));
+	assert.equal(computeDia(dia({ min: '-1000', max: '0', digits: '3' }), cell(-222.56)).display, '-223');
+	assert.equal(shown(1234.567, '1'), '1000');
+	assert.equal(shown(1234.567, '5'), '1234.6');
+	// без промежуточного округления до 3 знаков: 1.2345 → 1.23, а не 1.235 → 1.24
+	assert.equal(shown(1.2345), '1.23');
+	assert.equal(computeDia(dia({ min: '0', max: '100', factor: '2.14', digits: '3' }), cell('104')).display, '223');
+});
+
+test('computeDia: статус и шкала — по округлённому значению', () => {
+	const r = computeDia(dia({ min: '100', max: '1000', digits: '3' }), cell(1004.8));
+	assert.deepEqual([r.status, r.value, r.display], ['ok', 1000, '1000']);
+	assert.equal(r.scale.circlePos, 0);
+	assert.equal(computeDia(dia({ min: '100', max: '1000' }), cell(1004.8)).status, 'high');
+});
+
+test('computeDia: пустые или отсутствующие цифры — до 3 знаков после запятой, как раньше', () => {
+	for (const digits of ['', undefined]) {
+		assert.equal(computeDia(dia({ min: '0', max: '10000', digits }), cell(1234.5678)).display, '1234.568');
+	}
+	const below = computeDia(dia({ min: '0', max: '0.15', digits: '3' }), cell('< 0.15'));
+	assert.deepEqual([below.status, below.display], ['below', '< 0.15']);
+});
+
 test('computeDia: «менее предела определения» показывается текстом ячейки', () => {
 	const below = computeDia(dia({ min: '0', max: '0.15' }), cell('< 0.15'));
 	assert.equal(below.status, 'below');
@@ -77,10 +104,11 @@ test('computeDia: нет данных', () => {
 });
 
 test('computeDia: ошибка в настройках', () => {
-	for (const bad of [{ min: '12', max: '10' }, { min: 'x' }, { max: '' }, { factor: 'abc' }]) {
+	const badDigits = ['0', '16', '3.5', 'abc', '-3', ' 3'].map((digits) => ({ digits }));
+	for (const bad of [{ min: '12', max: '10' }, { min: 'x' }, { max: '' }, { factor: 'abc' }, ...badDigits]) {
 		const r = computeDia(dia(bad), cell(11));
 		assert.equal(r.status, 'invalid', JSON.stringify(bad));
-		assert.equal(r.statusText, 'Проверьте мин, макс и множитель');
+		assert.equal(r.statusText, 'Проверьте настройки элемента');
 	}
 });
 

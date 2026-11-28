@@ -268,6 +268,9 @@ createApp({
 		isNum(v) {
 			return v === '' || v == null || NUMBER.test(String(v));
 		},
+		isDigits(v) {
+			return v === '' || v == null || /^(?:[1-9]|1[0-5])$/.test(String(v));
+		},
 		plain(name) {
 			return String(name || '').replace(/<[^>]*>/g, '') || 'элемент';
 		},
@@ -499,7 +502,7 @@ createApp({
 			const last = this.arrDiagram[this.arrDiagram.length - 1] || {};
 			this.arrDiagram.push(withId({
 				name, page: last.page || 'Results', col: 'B', row: '4', factor: '1',
-				unit: last.unit || 'мг/л', min: '0', max: '1000', ocean: '', margin: '0',
+				unit: last.unit || 'мг/л', min: '0', max: '1000', ocean: '', margin: '0', digits: '',
 			}));
 			this.newName = '';
 			const id = this.arrDiagram[this.arrDiagram.length - 1]._id;

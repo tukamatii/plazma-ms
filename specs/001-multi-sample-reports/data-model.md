@@ -24,6 +24,7 @@
 | `factor`, `min`, `max` | string | число или пусто; проверка — `computeDia` (статус `invalid`) |
 | `unit`, `ocean` | string | |
 | `margin` | string | 0…300 pt |
+| `digits` | string | с 2.1.1, см. [003 data-model.md](../003-element-sig-digits/data-model.md) |
 
 `common` — общие поля и поиск проб:
 

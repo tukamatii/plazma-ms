@@ -53,6 +53,25 @@ const parseCell = (v) => {
 };
 
 const ratio = (a, b) => (b ? a / b : 0);
+
+// Значащие цифры элемента: пусто — прежнее округление до 3 знаков после запятой, иначе целое 1…15
+const DIGITS = /^(?:[1-9]|1[0-5])$/;
+const digitsOf = (v) => (v == null || v === '' ? null : DIGITS.test(String(v)) ? Number(v) : NaN);
+
+// Половина от нуля, как ROUND в Excel: toPrecision(15) убирает хвосты вроде 2.675 → 2.67499…,
+// последний toPrecision — остаток деления вроде 1229.9999999999998
+const roundSig = (x, digits) => {
+	if (x === 0) return 0;
+	const f = 10 ** (digits - 1 - Math.floor(Math.log10(Math.abs(x))));
+	const r = (Math.sign(x) * Math.round(Number((Math.abs(x) * f).toPrecision(15)))) / f;
+	return Number(r.toPrecision(digits));
+};
+// 2.00 — ноли в конце тоже значащие; 1.23e+3 печатается как 1230
+const formatSig = (v, digits) => {
+	if (v === 0) return '0';
+	const s = v.toPrecision(digits);
+	return s.includes('e') ? String(v) : s;
+};
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
 const STATUS_TEXT = {
@@ -61,21 +80,22 @@ const STATUS_TEXT = {
 	high: 'Превышение',
 	below: 'Менее предела определения методики',
 	nodata: '',
-	invalid: 'Проверьте мин, макс и множитель',
+	invalid: 'Проверьте настройки элемента',
 };
 
 // status: ok | low | high | below | nodata | invalid; display — текст на плашке; scale — позиции шкалы
 // в единицах старого шаблона (0…283 справа налево). read(page, col, row) — значение ячейки пробы
 const computeDia = (dia, read) => {
-	const min = toNum(dia.min), max = toNum(dia.max), factor = num(dia.factor, 1);
-	if (Number.isNaN(min) || Number.isNaN(max) || min > max || Number.isNaN(toNum(dia.factor === '' ? 1 : dia.factor))) {
+	const min = toNum(dia.min), max = toNum(dia.max), factor = num(dia.factor, 1), digits = digitsOf(dia.digits);
+	if (Number.isNaN(min) || Number.isNaN(max) || min > max || Number.isNaN(toNum(dia.factor === '' ? 1 : dia.factor)) || Number.isNaN(digits)) {
 		return { status: 'invalid', statusText: STATUS_TEXT.invalid, value: null, display: 'ошибка в настройках', scale: null };
 	}
 
 	const cell = parseCell(read(dia.page, dia.col, dia.row));
 	if (cell.value === null) return { status: 'nodata', statusText: STATUS_TEXT.nodata, value: null, display: 'нет данных', scale: null };
 
-	const val = Math.round(cell.value * factor * 1000) / 1000;
+	// статус и шкала — по тому же числу, что напечатано
+	const val = digits ? roundSig(cell.value * factor, digits) : Math.round(cell.value * factor * 1000) / 1000;
 	let status = 'ok';
 	if (min > val) status = 'low';
 	if (max < val) status = 'high';
@@ -100,7 +120,7 @@ const computeDia = (dia, read) => {
 		status,
 		statusText: STATUS_TEXT[status],
 		value: cell.below ? null : val,
-		display: cell.below ? cell.text : String(val),
+		display: cell.below ? cell.text : digits ? formatSig(val, digits) : String(val),
 		scale,
 	};
 };

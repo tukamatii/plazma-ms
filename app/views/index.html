@@ -180,6 +180,7 @@
 							<th>Лист</th>
 							<th class="ctr">Ячейка</th>
 							<th class="num">Множитель</th>
+							<th class="num" title="Значащих цифр в значении; пусто — до 3 знаков после запятой">Знач. цифр</th>
 							<th>Ед. изм.</th>
 							<th class="num">Мин</th>
 							<th class="num">Макс</th>
@@ -204,6 +205,8 @@
 							</td>
 							<td><input class="cell mono w-num" :id="'factor-' + item._id" v-model="item.factor" :aria-label="'Множитель, ' + plain(item.name)" inputmode="decimal"
 								:aria-invalid="isNum(item.factor) ? 'false' : 'true'" :title="isNum(item.factor) ? '' : 'Множитель должен быть числом'"></td>
+							<td><input class="cell mono w-gap" :id="'digits-' + item._id" v-model="item.digits" :aria-label="'Значащих цифр, ' + plain(item.name)" inputmode="numeric"
+								:aria-invalid="isDigits(item.digits) ? 'false' : 'true'" :title="isDigits(item.digits) ? '' : 'Целое от 1 до 15 или пусто'"></td>
 							<td><input class="cell w-unit" :id="'unit-' + item._id" v-model="item.unit" :aria-label="'Единица измерения, ' + plain(item.name)"></td>
 							<td><input class="cell mono w-num" :id="'min-' + item._id" v-model="item.min" :aria-label="'Минимум, ' + plain(item.name)" inputmode="decimal"
 								:aria-invalid="isNum(item.min) ? 'false' : 'true'" :title="isNum(item.min) ? '' : 'Минимум должен быть числом'"></td>
@@ -220,7 +223,7 @@
 					<tfoot>
 						<tr>
 							<td></td>
-							<td colspan="10">
+							<td colspan="11">
 								<form class="add" @submit.prevent="addRow">
 									<input class="input" id="new-name" ref="newName" v-model="newName" placeholder="Название нового элемента, например Литий" aria-label="Название нового элемента">
 									<button class="btn" type="submit" :disabled="!newName.trim()">Добавить</button>
