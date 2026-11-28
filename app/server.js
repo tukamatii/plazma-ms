@@ -282,6 +282,9 @@ const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.typ
 const BUSY_TEXT = 'Сейчас собираются другие отчёты. Попробуйте через минуту.';
 const NOTHING_TEXT = 'Ни одна проба не отмечена для выгрузки.';
 const baseName = (meta) => meta.name.replace(/\.xlsx$/i, '');
+// «2026_11_28_ДЗ_1М18.11.2026 Точаев»: дата выгрузки по Москве, контейнер живёт в UTC
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
+const reportName = (name, day = today()) => `${day}_ДЗ_${name}`;
 
 app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	const ctx = await uploadContext(req);
@@ -290,7 +293,7 @@ app.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
 	if (!sample) return failText(res, 404, 'Такой пробы нет.');
 	try {
 		const pdf = await serialPdf(() => renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) }));
-		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(`Отчет ${sample.mark}`) + '.pdf', fallback: 'report.pdf' });
+		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(reportName(sample.mark)) + '.pdf', fallback: 'report.pdf' });
 	} catch (e) {
 		if (e.busy) return failText(res, 503, BUSY_TEXT);
 		throw e;
@@ -306,7 +309,7 @@ app.get('/api/uploads/:id/pdf', async (req, res) => {
 		const title = `Отчеты ${baseName(ctx.meta)}`;
 		const reports = samples.map((s) => sampleReport(ctx.workbook, ctx.settings, s));
 		const pdf = await serialBatch(() => renderReports({ arrDia: ctx.settings.elements, reports, title }));
-		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(title) + '.pdf', fallback: 'reports.pdf' });
+		sendFile(res, pdf, { type: 'application/pdf', disposition: 'inline', name: fileName(reportName(baseName(ctx.meta))) + '.pdf', fallback: 'reports.pdf' });
 	} catch (e) {
 		if (e.busy) return failText(res, 503, BUSY_TEXT);
 		throw e;
@@ -330,16 +333,18 @@ app.get('/api/uploads/:id/zip', async (req, res) => {
 	const samples = includedSamples(ctx);
 	if (!samples.length) return failText(res, 409, NOTHING_TEXT);
 	try {
+		// одна дата на архив, даже если сборка перешла через полночь
+		const day = today();
 		const zip = await serialBatch(async () => {
 			const archive = new JSZip();
 			const unique = uniqueNames();
 			for (const sample of samples) {
 				const pdf = await renderReport({ arrDia: ctx.settings.elements, ...sampleReport(ctx.workbook, ctx.settings, sample) });
-				archive.file(unique(fileName(`Отчет ${sample.mark}`)) + '.pdf', pdf);
+				archive.file(unique(fileName(reportName(sample.mark, day))) + '.pdf', pdf);
 			}
 			return archive.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
 		});
-		sendFile(res, zip, { type: 'application/zip', disposition: 'attachment', name: fileName(`Отчеты ${baseName(ctx.meta)}`) + '.zip', fallback: 'reports.zip' });
+		sendFile(res, zip, { type: 'application/zip', disposition: 'attachment', name: fileName(reportName(baseName(ctx.meta), day)) + '.zip', fallback: 'reports.zip' });
 	} catch (e) {
 		if (e.busy) return failText(res, 503, BUSY_TEXT);
 		throw e;
