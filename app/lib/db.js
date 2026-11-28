@@ -71,8 +71,16 @@ const openDatabase = (file) => {
 	db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 	const version = db.prepare('PRAGMA user_version').get().user_version;
 	if (version === 0) db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
-	else if (MIGRATIONS[version]) db.exec(`BEGIN; ${MIGRATIONS[version]} PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
-	else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
+	else if (MIGRATIONS[version]) {
+		db.exec('BEGIN IMMEDIATE');
+		try {
+			db.exec(`${MIGRATIONS[version]} PRAGMA user_version = ${SCHEMA_VERSION};`);
+			db.exec('COMMIT');
+		} catch (e) {
+			db.exec('ROLLBACK');
+			throw e;
+		}
+	} else if (version !== SCHEMA_VERSION) throw new Error(`plazma.db: неизвестная версия схемы ${version}`);
 	return db;
 };
 
