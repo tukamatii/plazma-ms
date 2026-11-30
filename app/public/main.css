@@ -389,7 +389,16 @@ textarea.input { resize: vertical; line-height: 1.4; }
 	.common-grid { grid-template-columns: minmax(0, 1fr); }
 	.span-2 { grid-column: auto; }
 	.brand span { display: none; }
-	.save-state { font-size: var(--fs-xs); white-space: normal; text-align: right; }
+	/* на телефоне статус сохранения — своей строкой под шапкой, иначе наезжает на переключатель анализов */
+	.topbar-in { flex-wrap: wrap; row-gap: 0; }
+	.topbar-right { display: contents; }
+	.save-state { order: 3; flex-basis: 100%; font-size: var(--fs-xs); white-space: normal; text-align: right; }
+	.save-state.is-saving, .save-state.is-saved, .save-state.is-error { padding-bottom: 6px; }
 	.add { flex-direction: column; }
 	.pdf-head-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* совсем узкий экран: от бренда остаётся логотип-ссылка, место — переключателю анализов и «Выйти» */
+@media (max-width: 420px) {
+	.brand-home strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
