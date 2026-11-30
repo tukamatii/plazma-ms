@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-	<title>Вход · ПЛАЗМА-МС</title>
+	<title>Вход · <!-- name --> · ПЛАЗМА-МС</title>
 	<link rel="icon" href="assets/logo.png">
 	<link rel="stylesheet" href="assets/app.css">
 	<style>
@@ -16,6 +16,7 @@
 		.panel { display: grid; gap: 16px; padding: 24px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
 		.error { margin: 0; color: var(--danger); font-size: var(--fs-s); }
 		.btn-primary { width: 100%; min-height: 40px; }
+		.all-apps { justify-self: center; font-size: var(--fs-s); }
 	</style>
 </head>
 <body>
@@ -24,9 +25,9 @@
 			<img src="assets/logo.png" alt="" width="50" height="67">
 			<div>
 				<h1>ПЛАЗМА-МС</h1>
-				<p>Отчёты по анализу воды морского аквариума</p>
-			</div>
-		</div>
+				<p><!-- name -->. <!-- about --></p>
+				</div>
+				</div>
 		<form class="panel" id="login-form" novalidate>
 			<label class="field">
 				<span>Логин</span>
@@ -38,6 +39,7 @@
 			</label>
 			<p class="error" id="login-error" role="alert" hidden></p>
 			<button class="btn btn-primary" id="login-submit" type="submit">Войти</button>
+			<a class="all-apps" href="/">Все анализы</a>
 		</form>
 	</main>
 	<script>

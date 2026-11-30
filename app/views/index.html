@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-	<title>Отчёты ПЛАЗМА-МС</title>
+	<title>Морская вода · ПЛАЗМА-МС</title>
 	<link rel="icon" href="assets/logo.png">
 	<link rel="stylesheet" href="assets/app.css">
 	<link rel="stylesheet" href="assets/main.css">
@@ -15,11 +15,11 @@
 	<header class="topbar">
 		<div class="wrap topbar-in">
 			<div class="brand">
-				<img src="assets/logo.png" alt="" width="50" height="67">
-				<div>
+				<a class="brand-home" href="/" title="Все анализы">
+					<img src="assets/logo.png" alt="" width="50" height="67">
 					<strong>ПЛАЗМА-МС</strong>
-					<!-- apps -->
-				</div>
+				</a>
+				<!-- apps -->
 			</div>
 			<div class="topbar-right">
 				<span class="save-state" :class="'is-' + save.state">
@@ -32,6 +32,12 @@
 	</header>
 
 	<p class="sr-only" role="status" aria-live="polite">{{ announce }}</p>
+	
+	<!-- уведомление сразу после шапки: с клавиатуры до «Вернуть» несколько нажатий Tab, а не сотни; ещё есть Ctrl+Z -->
+	<div class="toast" role="status" @focusin="pauseToast" @focusout="resumeToast"><template v-if="toast">
+		<span>{{ toast.text }}</span>
+		<button v-if="toast.undo" class="btn btn-ghost" type="button" @click="toast.undo" title="Ctrl+Z" aria-keyshortcuts="Control+Z">Вернуть</button>
+	</template></div>
 
 	<main class="wrap page" v-if="loaded">
 		<h1 class="sr-only">Отчёты об анализе воды</h1>
@@ -470,10 +476,24 @@
 		</section>
 	</main>
 
-	<div class="toast" role="status" @focusin="pauseToast" @focusout="resumeToast"><template v-if="toast">
-		<span>{{ toast.text }}</span>
-		<button v-if="toast.undo" class="btn btn-ghost" type="button" @click="toast.undo">Вернуть</button>
-	</template></div>
+	<dialog class="page-dialog" ref="dialog" aria-labelledby="dialog-title" :aria-describedby="dialog && (dialog.warning || dialog.list.length) ? 'dialog-text dialog-warning' : 'dialog-text'"
+		@close="answerDialog(false)" @click="dialogClick">
+		<div class="page-dialog-body" v-if="dialog">
+			<h2 id="dialog-title">{{ dialog.title }}</h2>
+			<p id="dialog-text">{{ dialog.text }}</p>
+			<div class="alert-box" id="dialog-warning" v-if="dialog.warning || dialog.list.length">
+				<p v-if="dialog.warning">{{ dialog.warning }}</p>
+				<p v-if="dialog.list.length"><strong>{{ dialog.listTitle }}</strong></p>
+				<ul v-if="dialog.list.length"><li v-for="(line, i) in dialog.list" :key="i">{{ line }}</li></ul>
+			</div>
+			<div class="dialog-actions">
+				<button class="btn" :class="dialog.danger ? 'btn-danger' : 'btn-primary'" type="button" @click="answerDialog(true)">{{ dialog.ok }}</button>
+				<button class="btn btn-ghost" type="button" autofocus @click="answerDialog(false)">Отмена</button>
+				</div>
+				</div>
+				</dialog>
+
+	
 </div>
 </body>
 </html>

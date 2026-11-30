@@ -4,7 +4,13 @@ const JSZip = require('jszip');
 const path = require('path');
 const fs = require('fs');
 const { createSessions } = require('./lib/session');
-const { startList, switcher } = require('./lib/apps');
+const { appById, startList, switcher, startFooter } = require('./lib/apps');
+const {
+	BUSY_TEXT, UploadError, isObject, fail, failText, positiveInt, fileName, today, sendFile, serialPdf, serialBatch, readXlsx, xlsxBody, uploadName,
+	appRouter, finish,
+} = require('./lib/web');
+const { openKhaStore } = require('./lib/kha/store');
+const { khaRouter } = require('./lib/kha/router');
 const { openStore, ConflictError } = require('./lib/db');
 const {
 	buildSamples, findSamples, findSample, withEdits, sampleValues, pairPrevious, columnLabels, labelChanges, sampleReport, toEdit, reportYear,
@@ -28,10 +34,11 @@ const history = { keepDays: envNumber('HISTORY_KEEP_DAYS', 365), keepMb: envNumb
 const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
-let store;
+let store, khaStore;
 try {
 	store = openStore({ dataDir, defaultsDir: path.join(__dirname, 'defaults') });
-	const removed = store.prune(history);
+	khaStore = openKhaStore({ db: store.db, defaultsDir: path.join(__dirname, 'defaults') });
+	const removed = store.prune(history) + khaStore.prune(history);
 	if (removed) console.log('Автоочистка: удалено загрузок', removed);
 } catch (e) {
 	console.error('Хранилище недоступно:', e.message);
@@ -79,44 +86,6 @@ const countSamples = (id, workbook) => {
 	return count;
 };
 
-// PDF собираются по одному; больше трёх в очереди — «занято», чтобы не упереться в лимит памяти.
-// Выгрузка всех проб — одна задача, и одновременно идёт только одна
-let pdfChain = Promise.resolve(), pdfWaiting = 0, batchRunning = false;
-const busy = () => Object.assign(new Error('busy'), { busy: true });
-const serialPdf = (fn) => {
-	if (pdfWaiting >= 3) return Promise.reject(busy());
-	pdfWaiting++;
-	const job = pdfChain.then(fn).finally(() => pdfWaiting--);
-	pdfChain = job.catch(() => {});
-	return job;
-};
-const serialBatch = (fn) => {
-	if (batchRunning) return Promise.reject(busy());
-	batchRunning = true;
-	return serialPdf(fn).finally(() => (batchRunning = false));
-};
-
-// xlsx — это zip: размеры после распаковки видны в оглавлении архива до самой распаковки
-const MAX_XLSX_BYTES = 5 * 1024 * 1024;
-const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
-const MAX_ENTRY_BYTES = 30 * 1024 * 1024;
-const checkZipSizes = async (buffer) => {
-	const zip = await JSZip.loadAsync(buffer);
-	let total = 0;
-	for (const entry of Object.values(zip.files)) {
-		const size = (entry._data && entry._data.uncompressedSize) || 0;
-		if (size > MAX_ENTRY_BYTES) return false;
-		total += size;
-	}
-	return total <= MAX_UNZIPPED_BYTES;
-};
-
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const fail = (res, status, message) => res.status(status).json({ message });
-const failText = (res, status, message) => res.status(status).type('text/plain; charset=utf-8').send(message);
-const positiveInt = (s) => (/^[1-9]\d{0,9}$/.test(String(s)) ? Number(s) : null);
-const fileName = (name) => String(name).replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, '_').trim().slice(0, 150) || 'Отчет';
-
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', false);
@@ -136,66 +105,30 @@ app.get('/healthz', (req, res) => {
 	}
 });
 
-// Морская вода живёт под /sea/, рядом будут другие анализы: её страницы, данные и оформление —
-// в своём роутере с теми же строгими путями, на корне — стартовая страница и переадресации
+// Морская вода живёт под /sea/, рядом другие анализы: у каждого свой роутер с теми же строгими путями,
+// на корне — стартовая страница и переадресации
 const BASE = '/sea';
-const sea = express.Router({ caseSensitive: true, strict: true });
-
-// без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
-sea.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 
 // Страницы читаются один раз при старте: в них подставляется список анализов из lib/apps.js
 const view = (name) => fs.readFileSync(path.join(__dirname, 'views', name), 'utf8');
-const START_PAGE = view('start.html').replace('<!-- apps -->', startList());
-const INDEX_PAGE = view('index.html').replace('<!-- apps -->', switcher('sea'));
-const LOGIN_PAGE = view('login.html');
-sea.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect(BASE + '/') : res.type('html').send(LOGIN_PAGE)));
-sea.get('/', (req, res) => (sessions.fromRequest(req) ? res.type('html').send(INDEX_PAGE) : res.redirect(BASE + '/login')));
-
-// Изменяющие запросы — только со своей страницы: cookie SameSite=Strict, JSON/xlsx вместо форм
-// (браузер не пошлёт их с чужого сайта без preflight) и точная проверка Origin
-const sameOrigin = (req, origin) => {
-	if (PUBLIC_ORIGIN) return origin === PUBLIC_ORIGIN;
+// Версия, коммит и дата сборки — их пишет deploy.sh при выкладке; локально файла нет, подвал без них
+const readBuild = () => {
 	try {
-		return new URL(origin).host === req.get('host');
+		return JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8'));
 	} catch (e) {
-		return false;
+		return null;
 	}
 };
-sea.use('/api', (req, res, next) => {
-	if (req.method === 'GET') return next();
-	const origin = req.get('origin');
-	if (origin && !sameOrigin(req, origin)) return fail(res, 403, 'Запрос с чужого сайта');
-	next();
-});
-
-sea.post('/api/login', express.json({ limit: '10kb' }), async (req, res) => {
-	const { user, password } = isObject(req.body) ? req.body : {};
-	if (typeof user !== 'string' || typeof password !== 'string' || !sessions.checkCredentials(user, password)) {
-		await new Promise((r) => setTimeout(r, 400));
-		return fail(res, 401, 'Неверный логин или пароль');
-	}
-	sessions.setCookie(res);
-	res.status(204).end();
-});
-
-// Выход только этого браузера; до проверки сессии, чтобы с истёкшей cookie тоже уйти без ошибки
-sea.post('/api/logout', (req, res) => {
-	sessions.revoke(req);
-	sessions.clearCookie(res);
-	res.status(204).end();
-});
-
-// PDF открывается в новом окне браузера: там нужна страница со ссылкой на вход, а не JSON
-const PDF_PATH = /\/pdf$/;
-const SESSION_PAGE = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Сессия закончилась</title>'
-	+ '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
-	+ '<body style="font-family: sans-serif; padding: 32px; line-height: 1.5"><h1 style="font-size: 20px">Сессия закончилась</h1>'
-	+ '<p>Войдите снова и откройте PDF ещё раз: <a href="' + BASE + '/login">войти</a>.</p></body></html>';
-sea.use('/api', (req, res, next) => {
-	if (sessions.fromRequest(req)) return next();
-	if (req.method === 'GET' && PDF_PATH.test(req.path)) return res.status(401).type('html').send(SESSION_PAGE);
-	fail(res, 401, 'Сессия закончилась, войдите снова');
+const START_PAGE = view('start.html').replace('<!-- apps -->', startList()).replace('<!-- footer -->', startFooter(readBuild()));
+// Вход в анализ: в заголовке вкладки и под логотипом — какой это анализ
+const loginPage = (id) => {
+	const app = appById(id);
+	return view('login.html').replaceAll('<!-- name -->', app.name).replace('<!-- about -->', app.about);
+};
+const sea = appRouter({
+	base: BASE, sessions, publicOrigin: PUBLIC_ORIGIN,
+	page: view('index.html').replace('<!-- apps -->', switcher('sea')),
+	loginPage: loginPage('sea'),
 });
 
 // headerDefaults — что печатается в шапке PDF, пока поля реквизитов пусты
@@ -252,25 +185,21 @@ sea.put('/api/counter', express.json(), (req, res) => {
 
 sea.get('/api/uploads', (req, res) => res.json({ uploads: store.listUploads(), ...history }));
 
-const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-sea.post('/api/uploads', express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES }), async (req, res) => {
+sea.post('/api/uploads', xlsxBody(), async (req, res) => {
 	const body = req.body;
 	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return fail(res, 400, 'Нужен файл Excel в формате .xlsx');
 	// «Первый № отчёта» со вкладки загрузки: новые пробы файла нумеруются с него
 	const firstHeader = req.get('x-first-number');
 	const first = firstHeader === undefined ? null : /^\d+$/.test(firstHeader) ? Number(firstHeader) : NaN;
 	if (first !== null && !validNumber(first)) return fail(res, 400, NUMBER_TEXT);
-	const workbook = new ExcelJS.Workbook();
+	let workbook;
 	try {
-		if (!(await checkZipSizes(body))) return fail(res, 400, 'Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
-		await workbook.xlsx.load(body);
+		workbook = await readXlsx(body);
 	} catch (e) {
-		return fail(res, 400, 'Не получилось прочитать файл. Сохраните его в Excel как .xlsx и загрузите снова');
+		if (e instanceof UploadError) return fail(res, 400, e.message);
+		throw e;
 	}
-	let name = 'upload.xlsx';
-	try {
-		name = decodeURIComponent(req.get('x-file-name') || name);
-	} catch (e) {}
+	const name = uploadName(req);
 	const { common, elements } = store.getSettings();
 	const marks = findSamples(workbook, common).samples.map((s) => s.mark);
 	// подписи столбцов сверяются с прошлой загрузкой до того, как новая станет текущей
@@ -449,15 +378,9 @@ sea.get('/api/uploads/:id/samples/:row/values', async (req, res) => {
 	});
 });
 
-const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.type(type)
-	.set('Cache-Control', 'no-store')
-	.set('Content-Disposition', `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`)
-	.send(buffer);
-const BUSY_TEXT = 'Сейчас собираются другие отчёты. Попробуйте через минуту.';
 const NOTHING_TEXT = 'Ни одна проба не отмечена для общего PDF и ZIP.';
 const baseName = (meta) => meta.name.replace(/\.xlsx$/i, '');
-// «2026_11_28_ДЗ_1М18.11.2026 Точаев»: дата выгрузки по Москве, контейнер живёт в UTC
-const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }).replaceAll('-', '_');
+// «2026_11_28_ДЗ_1М18.11.2026 Петров»: дата выгрузки по Москве
 const reportName = (name, day = today()) => `${day}_ДЗ_${name}`;
 
 sea.get('/api/uploads/:id/samples/:row/pdf', async (req, res) => {
@@ -532,21 +455,28 @@ sea.get('/api/uploads/:id/zip', async (req, res) => {
 	}
 });
 
-sea.use('/api', (req, res) => fail(res, 404, 'Нет такого адреса'));
+finish(sea);
 
-sea.use((err, req, res, next) => {
-	if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/uploads' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
-	if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
-	console.error(err);
-	if (PDF_PATH.test(req.path)) return failText(res, 500, 'Ошибка на сервере, PDF не собран. Закройте окно и попробуйте ещё раз');
-	fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');
-});
+const KHA = '/kha';
+const kha = finish(khaRouter({
+	store: khaStore, history,
+	router: appRouter({
+		base: KHA, sessions, publicOrigin: PUBLIC_ORIGIN,
+		page: view('kha.html').replace('<!-- apps -->', switcher('kha')),
+		loginPage: loginPage('kha'),
+	}),
+}));
 
-app.get('/', (req, res) => res.type('html').send(START_PAGE));
+// Стартовая страница: вошедшему — «Вы вошли» и «Выйти», остальным — «Войдите, выбрав анализ»
+app.get('/', (req, res) => res.type('html').send(START_PAGE.replace('<!-- session -->', sessions.fromRequest(req)
+	? '<p class="signed">Вы вошли. <button class="btn btn-ghost" type="button" id="logout">Выйти</button></p>'
+	: '<p class="signed">Выберите анализ — вход общий для всех анализов.</p>')));
 // старые закладки и /sea без слеша: относительные адреса страницы считаются от /sea/
 app.get('/login', (req, res) => res.redirect(BASE + '/login'));
 app.get(BASE, (req, res) => res.redirect(BASE + '/'));
+app.get(KHA, (req, res) => res.redirect(KHA + '/'));
 app.use(BASE, sea);
+app.use(KHA, kha);
 // вкладка, открытая до переезда, шлёт запросы по старым адресам
 app.use('/api', (req, res) => fail(res, 410, 'Приложение переехало. Обновите страницу'));
 

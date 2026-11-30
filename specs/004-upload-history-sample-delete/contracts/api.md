@@ -20,7 +20,7 @@
 
 ```json
 { "upload": { "id": 12, "sampleCount": 32, "…": "…" },
-  "samples": [{ "row": 7, "mark": "1М23.11.2026 Семенов 9981", "deleted": false, "include": true, "counts": { "…": 0 }, "…": "…" }],
+  "samples": [{ "row": 7, "mark": "1М23.11.2026 Иванов 9981", "deleted": false, "include": true, "counts": { "…": 0 }, "…": "…" }],
   "warning": null, "settingsMode": "live", "snapshotCommon": null }
 ```
 
@@ -28,7 +28,7 @@
 
 ## `POST /api/uploads/:id/samples/:row/delete`
 
-Тело `{ "mark": "1М23.11.2026 Семенов 9981" }` — маркировка, которую видел специалист (строка
+Тело `{ "mark": "1М23.11.2026 Иванов 9981" }` — маркировка, которую видел специалист (строка
 ≤ 500 символов, может быть пустой).
 
 - 200 `{ "sampleCount": 32 }` — проба скрыта; повторное удаление — тоже 200.

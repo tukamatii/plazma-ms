@@ -168,7 +168,7 @@ test('отметка для выгрузки: по умолчанию нет, в
 	store.db.exec('ALTER TABLE sample_edits DROP COLUMN selected; PRAGMA user_version = 4');
 	store.close();
 	store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
 	assert.deepEqual([store.getEdits(a.id).get('M1').obem, store.getEdits(a.id).get('M1').selected], ['90', false]);
 });
 
@@ -184,7 +184,7 @@ test('правки: заключение до 2000 символов, сравн�
 	assert.equal(store.getEdits(b.id).get('M1').comment, edit.comment);
 });
 
-test('переход схемы 3 → 5: столбцы заключения и сравнения, правки целы', (t) => {
+test('переход схемы 3 → 6: столбцы заключения и сравнения, правки целы', (t) => {
 	const dataDir = tempDir(t);
 	let store = openStore({ dataDir, defaultsDir });
 	const { id } = store.addUpload({ name: 'a.xlsx', xlsx: fixture });
@@ -193,7 +193,7 @@ test('переход схемы 3 → 5: столбцы заключения и 
 	store.db.exec('PRAGMA user_version = 3');
 	store.close();
 	store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
 	assert.deepEqual(store.getEdits(id).get('M1'), { number: null, zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null, selected: false });
 	store.saveEdits(id, [{ mark: 'M1', obem: '90', comment: 'ok', selected: false }]);
 	assert.equal(store.getEdits(id).get('M1').comment, 'ok');
@@ -358,7 +358,7 @@ test('схема 2 из 2.2.0-rc дополняется номерами, счё
 	writeLegacy(dataDir, { 'rep.json': JSON.stringify({ number: ' 239-26 ' }) });
 
 	const store = open(t, dataDir);
-	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+	assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
 	assert.deepEqual([...store.getDeleted(id)], [[7, 'M1']]);
 	store.assignNumbers(id, ['M1', 'M2'], 2026);
 	assert.deepEqual([...store.getNumbers(id).values()], ['240-26', '241-26']);
@@ -393,7 +393,7 @@ test('удалённые пробы: по строке, не переходят 
 	assert.equal(store.db.prepare('SELECT count(*) AS n FROM deleted_samples').get().n, 0);
 });
 
-test('схема 1 переходит в 5 без потерь, повторный старт ничего не меняет', (t) => {
+test('схема 1 переходит в 6 без потерь, повторный старт ничего не меняет', (t) => {
 	const dataDir = tempDir(t);
 	const { DatabaseSync } = require('node:sqlite');
 	const old = new DatabaseSync(path.join(dataDir, 'plazma.db'));
@@ -412,7 +412,7 @@ test('схема 1 переходит в 5 без потерь, повторны
 
 	for (let i = 0; i < 2; i++) {
 		const store = openStore({ dataDir, defaultsDir });
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5);
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
 		assert.deepEqual(store.listUploads().map((u) => [u.name, u.sampleCount]), [['old.xlsx', null]]);
 		assert.equal(store.getNumbers(1).size, 0);
 		assert.deepEqual([store.getEdits(1).get('M1').obem, store.getEdits(1).get('M1').comment], ['90', null]);

@@ -24,7 +24,7 @@ const salinity = (na, cl) => {
 };
 
 test('разбор маркировки', () => {
-	assert.deepEqual(parseMark('1М23.11.2026 Семенов 9981'), { zakaz4ik: 'Семенов 9981', dateOtb: '23.11.2026', obem: '' });
+	assert.deepEqual(parseMark('1М23.11.2026 Иванов 9981'), { zakaz4ik: 'Иванов 9981', dateOtb: '23.11.2026', obem: '' });
 	assert.deepEqual(parseMark('2М8.11.2026 Астана'), { zakaz4ik: 'Астана', dateOtb: '08.11.2026', obem: '' });
 	assert.deepEqual(parseMark('403Б(С)-МР-450.23'), { zakaz4ik: '', dateOtb: '', obem: '' });
 	assert.equal(parseMark('1М23.11.2026').zakaz4ik, '');
@@ -123,11 +123,11 @@ test('правки поверх значений из маркировки и и
 });
 
 test('toEdit хранит только отличия от маркировки и выданного номера', () => {
-	const numbers = new Map([['1М23.11.2026 Семенов', '240-26']]);
-	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '240-26', zakaz4ik: 'Семенов', dateOtb: '23.11.2026', obem: '', include: true }, numbers),
-		{ mark: '1М23.11.2026 Семенов', selected: true, number: null, zakaz4ik: null, dateOtb: null, obem: null, comment: null, compareUpload: null, compareMark: null });
-	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Семенов', number: '239-26', obem: '90', include: false }, numbers),
-		{ mark: '1М23.11.2026 Семенов', selected: false, number: '239-26', zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null });
+	const numbers = new Map([['1М23.11.2026 Иванов', '240-26']]);
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Иванов', number: '240-26', zakaz4ik: 'Иванов', dateOtb: '23.11.2026', obem: '', include: true }, numbers),
+		{ mark: '1М23.11.2026 Иванов', selected: true, number: null, zakaz4ik: null, dateOtb: null, obem: null, comment: null, compareUpload: null, compareMark: null });
+	assert.deepEqual(toEdit({ mark: '1М23.11.2026 Иванов', number: '239-26', obem: '90', include: false }, numbers),
+		{ mark: '1М23.11.2026 Иванов', selected: false, number: '239-26', zakaz4ik: null, dateOtb: null, obem: '90', comment: null, compareUpload: null, compareMark: null });
 	// сравнение хранится только целиком: номер загрузки и маркировка
 	const none = new Map();
 	assert.deepEqual(['5', 'M0'], Object.values(toEdit({ mark: 'M', compareUpload: '5', compareMark: 'M0' }, none)).slice(-2));

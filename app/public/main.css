@@ -11,6 +11,9 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand img { width: 28px; height: auto; }
 .brand div { display: grid; line-height: 1.2; min-width: 0; }
+/* логотип и «ПЛАЗМА-МС» ведут на стартовую со списком анализов */
+.brand-home { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; border-radius: 4px; }
+.brand-home:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .brand strong { white-space: nowrap; font-size: var(--fs-l); font-weight: 600; letter-spacing: .04em; color: var(--amber); }
 .brand span { color: var(--bar-ink-2); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
@@ -23,11 +26,15 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 /* Переключатель анализов под «ПЛАЗМА-МС»: <details>, список из lib/apps.js */
 .apps { position: relative; }
-.apps summary { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; list-style: none; cursor: pointer; color: var(--bar-ink-2); font-size: var(--fs-s); border-radius: 4px; }
+.apps summary {
+	display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 10px; list-style: none; cursor: pointer;
+	color: var(--bar-ink); font-size: var(--fs-m); font-weight: 500; white-space: nowrap;
+	border: 1px solid color-mix(in srgb, var(--bar-ink) 35%, transparent); border-radius: var(--radius);
+}
 .apps summary::-webkit-details-marker { display: none; }
 .apps summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
 .apps[open] summary::after { transform: translateY(1px) rotate(-135deg); }
-.apps summary:hover, .apps[open] summary { color: var(--bar-ink); }
+.apps summary:hover, .apps[open] summary { color: var(--bar-ink); border-color: var(--amber); }
 .apps-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 6; min-width: 220px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: var(--shadow-float); }
 .apps-menu a { display: block; padding: 8px 10px; border-radius: 4px; color: var(--ink); text-decoration: none; font-size: var(--fs-m); }
 .apps-menu a:hover { background: var(--sunken); }
@@ -137,6 +144,24 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .del { width: 30px; min-height: 30px; padding: 0; font-size: var(--fs-l); line-height: 1; color: var(--ink-3); }
 .del:hover { color: var(--danger); }
 /* кнопка удаления видна у строки под мышью или в фокусе; на сенсорных экранах — всегда */
+/* Заметная плашка с предупреждениями: ошибки перед PDF, повтор номеров в окне подтверждения */
+.alert-box { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: var(--warn-soft); color: var(--ink); }
+.alert-box p, .alert-box ul { margin: 0; }
+.alert-box ul { padding-left: 20px; display: grid; gap: 2px; }
+.alert-box .link-btn { vertical-align: top; text-align: left; }
+
+/* Окно подтверждения страницы вместо системного confirm(): в цветах сайта, в светлой и тёмной теме */
+.page-dialog { width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); }
+.page-dialog::backdrop { background: rgb(20 22 28 / .45); }
+/* отступы внутри — у содержимого: щелчок по краю окна или выделение текста не считаются щелчком мимо */
+.page-dialog-body { padding: 20px 22px; }
+.page-dialog h2 { margin: 0 0 8px; font-size: var(--fs-l); font-weight: 600; line-height: 1.3; }
+.page-dialog-body > p { margin: 0 0 12px; color: var(--ink-2); white-space: pre-line; }
+.page-dialog .alert-box { margin-bottom: 14px; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--surface); }
+.btn-danger:hover { filter: brightness(1.1); }
+
 @media (hover: hover) {
 	.elements tbody tr .del { opacity: 0; transition: opacity .16s ease-out; }
 	.elements tbody tr:hover .del, .elements tbody tr:focus-within .del { opacity: 1; }

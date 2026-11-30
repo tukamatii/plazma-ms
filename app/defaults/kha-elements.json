@@ -1,0 +1,415 @@
+[
+	{
+		"name": "Литий",
+		"symbol": "Li",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "30"
+	},
+	{
+		"name": "Бериллий",
+		"symbol": "Be",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "0.2"
+	},
+	{
+		"name": "Бор",
+		"symbol": "B",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "500"
+	},
+	{
+		"name": "Натрий",
+		"symbol": "Na",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "200"
+	},
+	{
+		"name": "Магний",
+		"symbol": "Mg",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Алюминий",
+		"symbol": "Al",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "500"
+	},
+	{
+		"name": "Кремний",
+		"symbol": "Si",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Фосфор",
+		"symbol": "P",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Сера",
+		"symbol": "S",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Хлориды",
+		"symbol": "Cl",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "350"
+	},
+	{
+		"name": "Калий",
+		"symbol": "K",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Кальций",
+		"symbol": "Ca",
+		"header": "",
+		"unit": "мг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Титан",
+		"symbol": "Ti",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Ванадий",
+		"symbol": "V",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Хром",
+		"symbol": "Cr",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "50"
+	},
+	{
+		"name": "Марганец",
+		"symbol": "Mn",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Железо",
+		"symbol": "Fe",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Кобальт",
+		"symbol": "Co",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Никель",
+		"symbol": "Ni",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Медь",
+		"symbol": "Cu",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "1000"
+	},
+	{
+		"name": "Цинк",
+		"symbol": "Zn",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "5000"
+	},
+	{
+		"name": "Галлий",
+		"symbol": "Ga",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Германий",
+		"symbol": "Ge",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Мышьяк",
+		"symbol": "As",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "50"
+	},
+	{
+		"name": "Селен",
+		"symbol": "Se",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "10"
+	},
+	{
+		"name": "Бром",
+		"symbol": "Br",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "200"
+	},
+	{
+		"name": "Рубидий",
+		"symbol": "Rb",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Стронций",
+		"symbol": "Sr",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "7000"
+	},
+	{
+		"name": "Цирконий",
+		"symbol": "Zr",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Ниобий",
+		"symbol": "Nb",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Молибден",
+		"symbol": "Mo",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "250"
+	},
+	{
+		"name": "Серебро",
+		"symbol": "Ag",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "50"
+	},
+	{
+		"name": "Кадмий",
+		"symbol": "Cd",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Олово",
+		"symbol": "Sn",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Сурьма",
+		"symbol": "Sb",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "50"
+	},
+	{
+		"name": "Теллур",
+		"symbol": "Te",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Иод",
+		"symbol": "I",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Цезий",
+		"symbol": "Cs",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Барий",
+		"symbol": "Ba",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "100"
+	},
+	{
+		"name": "Лантан",
+		"symbol": "La",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Церий",
+		"symbol": "Ce",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Празеодим",
+		"symbol": "Pr",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Неодим",
+		"symbol": "Nd",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Самарий",
+		"symbol": "Sm",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Европий",
+		"symbol": "Eu",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "300"
+	},
+	{
+		"name": "Гадолиний",
+		"symbol": "Gd",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Диспрозий",
+		"symbol": "Dy",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Гольмий",
+		"symbol": "Ho",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Эрбий",
+		"symbol": "Er",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Тулий",
+		"symbol": "Tm",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Иттербий",
+		"symbol": "Yb",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Гафний",
+		"symbol": "Hf",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Тантал",
+		"symbol": "Ta",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Вольфрам",
+		"symbol": "W",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "50"
+	},
+	{
+		"name": "Ртуть",
+		"symbol": "Hg",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "0.5"
+	},
+	{
+		"name": "Таллий",
+		"symbol": "Tl",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "0.1"
+	},
+	{
+		"name": "Свинец",
+		"symbol": "Pb",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "30"
+	},
+	{
+		"name": "Торий",
+		"symbol": "Th",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	},
+	{
+		"name": "Уран",
+		"symbol": "U",
+		"header": "",
+		"unit": "мкг/л",
+		"pdk": "-"
+	}
+]

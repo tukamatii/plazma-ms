@@ -68,7 +68,7 @@ description: "Задачи фичи «Имена файлов отчётов с 
 ## Phase 5: Polish & Cross-Cutting
 
 - [X] T010 [P] Обновить таблицу «PDF и выгрузка» в specs/001-multi-sample-reports/contracts/api.md ссылкой на specs/002-report-file-names/contracts/api.md
-- [X] T011 [P] В README.md, раздел «История загрузок»: правило имени файла с примером `2026_11_28_ДЗ_1М18.11.2026 Точаев.pdf`
+- [X] T011 [P] В README.md, раздел «История загрузок»: правило имени файла с примером `2026_11_28_ДЗ_1М18.11.2026 Петров.pdf`
 - [X] T012 Прогнать `cd app && npm test` — все тесты зелёные
 - [X] T013 Коммит на ветке `feature/report-file-names` с `(2.1.1-rc.1)` в заголовке, аннотированный тег `v2.1.1-rc.1`
 - [X] T014 Выкладка на dev-стенд `./deploy.sh dev` (согласие владельца получено) и проверка по quickstart.md: `Content-Disposition` PDF пробы, общего PDF и ZIP, имена внутри ZIP, `/healthz`

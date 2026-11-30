@@ -18,6 +18,11 @@
 		.app-link:hover { border-color: var(--amber); box-shadow: inset 3px 0 var(--amber); }
 		.app-link strong { font-size: var(--fs-l); font-weight: 600; }
 		.app-link span { color: var(--ink-2); font-size: var(--fs-s); }
+		.signed { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--fs-s); }
+		.build { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-top: 16px; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: var(--fs-xs); }
+		.build a { color: inherit; }
+		.build-badge { display: inline-flex; align-items: center; gap: 10px; }
+		.build-badge img { display: block; }
 	</style>
 </head>
 <body>
@@ -32,6 +37,15 @@
 		<ul class="app-list" aria-label="Анализы">
 			<!-- apps -->
 		</ul>
+		<!-- session -->
+		<footer class="build"><!-- footer --></footer>
 	</main>
+	<script>
+		// «Выйти» на стартовой: выход общий для всех анализов, после него страница показывает «Выберите анализ»
+		document.getElementById('logout')?.addEventListener('click', async () => {
+			await fetch('/sea/api/logout', { method: 'POST' }).catch(() => {});
+			location.reload();
+		});
+	</script>
 </body>
 </html>
