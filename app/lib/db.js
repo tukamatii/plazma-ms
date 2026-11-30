@@ -5,7 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const ELEMENT_FIELDS = ['name', 'page', 'col', 'row', 'factor', 'unit', 'min', 'max', 'ocean', 'digits', 'kind'];
 const COMMON_FIELDS = ['date', 'dataAnalize', 'pribor', 'markPage', 'markCol', 'markRow', 'header', 'title'];
 // у архива правятся только поля шапки отчёта; поиск проб снимка остаётся как был
@@ -57,6 +57,31 @@ const NUMBERS_TABLE = `
 	);
 `;
 
+// Протокол КХА (схема 6): загрузки с разобранной первой вкладкой и протоколы — самодостаточные копии
+// всего, что печатается. Номер и год — столбцами, чтобы искать повторы; остальное — JSON в data
+const KHA_TABLES = `
+	CREATE TABLE kha_uploads (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		uploaded_at TEXT NOT NULL,
+		size INTEGER NOT NULL,
+		xlsx BLOB NOT NULL,
+		parsed TEXT NOT NULL,
+		sample_count INTEGER NOT NULL
+	);
+	CREATE TABLE kha_protocols (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		number INTEGER NOT NULL,
+		year INTEGER NOT NULL,
+		data TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		first_pdf_at TEXT,
+		deleted_at TEXT,
+		rev INTEGER NOT NULL DEFAULT 1
+	);
+`;
+
 const SCHEMA = `
 	CREATE TABLE settings (
 		key TEXT PRIMARY KEY,
@@ -88,11 +113,12 @@ const SCHEMA = `
 	);
 	${DELETED_SAMPLES}
 	${NUMBERS_TABLE}
+	${KHA_TABLES}
 `;
 
 // Схема 2 бывает двух видов: в 2.1.2 — номера отчётов, в 2.2.0-rc — число проб и удалённые
-// пробы; 3 — всё это вместе; 4 — заключение и выбранный прошлый анализ у правки пробы.
-// Переход на 4 добавляет только то, чего в базе нет, и годится для 1, обеих 2 и 3
+// пробы; 3 — всё это вместе; 4 — заключение и выбранный прошлый анализ у правки пробы; 5 — отметка
+// для выгрузки; 6 — таблицы протокола КХА. Переход добавляет только то, чего в базе нет, и годится для любой из них
 const upgradeSql = (db) => {
 	const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
 	const columns = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
@@ -105,6 +131,7 @@ const upgradeSql = (db) => {
 		// схема 5: проба в выгрузке только по явной отметке; прежний skip («снята») больше не читается,
 		// поэтому после перехода все пробы не отмечены — так решил владелец
 		editColumns.has('selected') ? '' : 'ALTER TABLE sample_edits ADD COLUMN selected INTEGER NOT NULL DEFAULT 0;',
+		tables.has('kha_uploads') ? '' : KHA_TABLES,
 	].join('');
 };
 

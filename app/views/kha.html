@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Протокол КХА · ПЛАЗМА-МС</title>
+	<link rel="icon" href="assets/logo.png">
+	<link rel="stylesheet" href="assets/app.css">
+	<link rel="stylesheet" href="assets/main.css">
+	<link rel="stylesheet" href="assets/kha.css">
+	<script src="assets/vue-3.5.13.global.prod.js" defer></script>
+	<script src="assets/kha-shared.js" defer></script>
+	<script src="assets/kha.js" defer></script>
+</head>
+<body>
+<div id="app" v-cloak>
+	<header class="topbar">
+		<div class="wrap topbar-in">
+			<div class="brand">
+				<a class="brand-home" href="/" title="Все анализы">
+					<img src="assets/logo.png" alt="" width="50" height="67">
+					<strong>ПЛАЗМА-МС</strong>
+				</a>
+				<!-- apps -->
+			</div>
+			<div class="topbar-right">
+				<span class="save-state" :class="'is-' + save.state">
+					{{ saveText }}
+					<a v-if="sessionExpired" href="login" target="_blank" rel="noopener">Войти снова</a>
+				</span>
+				<button class="btn btn-ghost" id="logout" type="button" @click="logout">Выйти</button>
+			</div>
+		</div>
+	</header>
+
+	<p class="sr-only" role="status" aria-live="polite">{{ announce }}</p>
+	
+	<!-- уведомление сразу после шапки: с клавиатуры до «Вернуть» несколько нажатий Tab, а не сотни; ещё есть Ctrl+Z -->
+	<div class="toast" role="status" @focusin="pauseToast" @focusout="resumeToast"><template v-if="toast">
+		<span>{{ toast.text }}</span>
+		<button v-if="toast.undo" class="btn btn-ghost" type="button" @click="toast.undo" title="Ctrl+Z" aria-keyshortcuts="Control+Z">Вернуть</button>
+	</template></div>
+
+	<main class="wrap page" v-if="loaded">
+		<h1 class="sr-only">Протоколы КХА</h1>
+		<p class="conflict" v-if="save.conflict" role="alert">{{ conflictText }}
+			<button class="btn" type="button" @click="reloadData">Обновить данные</button></p>
+
+		<div class="tabs" role="tablist" aria-label="Разделы" @keydown.left.prevent="switchTab(-1)" @keydown.right.prevent="switchTab(1)" @keydown.home.prevent="goTab(0)" @keydown.end.prevent="goTab(-1)">
+			<button class="tab" type="button" role="tab" id="tab-protocols" aria-controls="panel-protocols" ref="tab-protocols"
+				:aria-selected="tab === 'protocols' ? 'true' : 'false'" :tabindex="tab === 'protocols' ? 0 : -1" @click="setTab('protocols')">
+				Протоколы <span class="count" v-if="protocols.length">{{ protocols.length }}</span>
+			</button>
+			<button class="tab" type="button" role="tab" id="tab-uploads" aria-controls="panel-uploads" ref="tab-uploads"
+				:aria-selected="tab === 'uploads' ? 'true' : 'false'" :tabindex="tab === 'uploads' ? 0 : -1" @click="setTab('uploads')">
+				Загрузки <span class="count" v-if="uploads.length">{{ uploads.length }}</span>
+			</button>
+			<button class="tab" type="button" role="tab" id="tab-elements" aria-controls="panel-elements" ref="tab-elements"
+				:aria-selected="tab === 'elements' ? 'true' : 'false'" :tabindex="tab === 'elements' ? 0 : -1" @click="setTab('elements')">
+				Элементы <span class="count">{{ catalog.length }}</span>
+			</button>
+		</div>
+
+		<div class="panel" role="tabpanel" id="panel-protocols" aria-labelledby="tab-protocols" v-show="tab === 'protocols'">
+			<div class="protocols-bar">
+				<button class="btn btn-primary" type="button" id="new-protocol" :aria-expanded="newForm.open ? 'true' : 'false'" aria-controls="new-form"
+					@click="newForm.open ? closeNew() : startNew()">Новый протокол</button>
+			</div>
+			<section class="new-form" id="new-form" v-if="newForm.open" aria-labelledby="new-title">
+				<h2 id="new-title">Новый протокол</h2>
+				<template v-if="!uploads.length">
+					<p>Загрузок пока нет: протокол собирается из проб загруженного Excel.</p>
+					<button class="btn" type="button" id="new-to-uploads" @click="setTab('uploads')">Загрузить Excel</button>
+				</template>
+				<template v-else>
+					<div class="new-form-fields">
+						<label class="field"><span>Загрузка</span>
+							<select class="input" id="new-upload" v-model="newForm.uploadId" @change="loadNew">
+								<option v-for="u in uploads" :key="u.id" :value="u.id">{{ u.name }} · {{ formatTime(u.uploadedAt) }} · {{ plural(u.sampleCount, 'sample') }}</option>
+							</select>
+						</label>
+						<label class="field"><span>Поиск</span>
+							<input class="input" type="search" v-model="newForm.query" placeholder="маркировка"></label>
+					</div>
+					<p class="hint" v-if="!newForm.data && !newForm.error">Читаю пробы…</p>
+					<p class="error" v-if="newForm.error" role="alert">{{ newForm.error }}</p>
+					<ul class="pick-list" v-if="newForm.data" aria-label="Пробы для протокола">
+						<li v-for="s in newSamples" :key="s.row">
+							<label><input type="checkbox" :checked="newForm.rows.has(s.row)" @change="toggleNew(s.row)">
+								<span class="mono">{{ s.mark }}</span>
+								<span class="hint">стр. {{ s.row }}<template v-if="s.protocols.length"> · уже в № {{ s.protocols.map((p) => p.number).join(', ') }}</template></span></label>
+						</li>
+					</ul>
+					<p class="hint" v-if="newForm.data && !newSamples.length">Нет проб под этот поиск</p>
+					<div class="create-bar">
+						<div class="field" v-if="needFirstNumber">
+							<label for="new-first-number">Первый номер протокола {{ next.year }} года</label>
+							<input class="input mono" id="new-first-number" v-model="create.firstNumber" inputmode="numeric" aria-describedby="new-first-number-hint">
+							<span class="hint" id="new-first-number-hint">Дальше номера пойдут по порядку. С нового года сайт спросит снова</span>
+						</div>
+						<button class="btn btn-primary" type="button" :disabled="!newForm.rows.size" :aria-disabled="create.busy ? 'true' : 'false'" @click="createFromNew">
+							{{ create.busy ? 'Создаю…' : 'Создать протокол (' + newForm.rows.size + ')' }}</button>
+						<button class="btn btn-ghost" type="button" @click="closeNew">Отмена</button>
+						<span class="hint" v-if="!newForm.rows.size">Отметьте пробы для протокола</span>
+					</div>
+				</template>
+				<p class="error" v-if="create.error" role="alert">{{ create.error }}</p>
+			</section>
+			<div class="empty" v-if="!protocols.length && !trashCount && !trash.open && !newForm.open">
+				<p>Протоколов пока нет. Нажмите «Новый протокол» или отметьте пробы на вкладке «Загрузки».</p>
+			</div>
+			<div class="history" v-if="protocols.length || trashCount || trash.open">
+				<nav class="uploads" aria-labelledby="protocols-title">
+					<h2 id="protocols-title" class="sr-only">Протоколы</h2>
+					<label class="field" v-if="protocols.length > 5"><span>Поиск</span>
+						<input class="input" id="protocol-search" type="search" v-model="protocolQuery" placeholder="номер, предъявитель, маркировка"></label>
+					<ul class="uploads-list" id="protocols-title-visible" tabindex="-1" aria-label="Список протоколов">
+						<li v-for="p in visibleProtocols" :key="p.id">
+							<button class="upload-item" type="button" :aria-current="p.id === protocolId ? 'true' : null" @click="selectProtocol(p.id)">
+								<span class="upload-when">№ {{ p.number }} от {{ p.date || '—' }}<span class="badge" :class="{ 'is-draft': !p.issued }">{{ p.issued ? 'выдан' : 'черновик' }}</span></span>
+								<span class="upload-name">{{ p.customer || 'предъявитель не указан' }}</span>
+								<span class="upload-count">{{ plural(p.sampleCount, 'sample') }} · {{ plural(p.elementCount, 'element') }} · изменён {{ formatTime(p.updatedAt) }}</span>
+							</button>
+						</li>
+					</ul>
+					<p class="hint" v-if="!protocols.length">Протоколов нет — все в корзине.</p>
+					<p class="hint" v-else-if="!visibleProtocols.length">Нет протоколов под этот поиск</p>
+					<div class="trash" v-if="trashCount || trash.open">
+						<button class="btn btn-ghost" id="trash-toggle" type="button" :aria-expanded="trash.open ? 'true' : 'false'" aria-controls="trash-list" @click="toggleTrash">
+							{{ trash.open ? 'Скрыть корзину' : 'Корзина' }} ({{ trashCount }})</button>
+						<div id="trash-list" v-if="trash.open">
+							<p class="hint" v-if="trash.loading && !trash.list.length">Читаю корзину…</p>
+							<p class="error" v-else-if="trash.error" role="alert">{{ trash.error }}</p>
+							<p class="hint" v-else-if="!trash.list.length">Корзина пуста.</p>
+							<ul class="trash-list" v-else>
+								<li v-for="p in trash.list" :key="p.id">
+									<span class="upload-when">№ {{ p.number }} от {{ p.date || '—' }}</span>
+									<span class="upload-name">{{ p.customer || 'предъявитель не указан' }} · {{ plural(p.sampleCount, 'sample') }}</span>
+									<span class="upload-count">удалён {{ formatTime(p.deletedAt) }}</span>
+									<span class="trash-actions">
+										<button class="btn btn-ghost" type="button" @click="restoreProtocol(p.id)" :aria-label="'Вернуть протокол № ' + p.number">Вернуть</button>
+										<button class="btn btn-ghost" type="button" @click="purge(p)" :aria-label="'Удалить навсегда протокол № ' + p.number">Удалить навсегда</button>
+									</span>
+								</li>
+							</ul>
+							<p class="hint">Протоколы в корзине не видны в списке и в отметках «в протоколе №». Номер удалённого второй раз не выдаётся.</p>
+						</div>
+					</div>
+				</nav>
+
+				<p class="hint pick-protocol" v-if="!protocol && protocols.length">Выберите протокол в списке слева.</p>
+				<section class="upload-view" aria-labelledby="protocol-title" v-if="protocol" :aria-busy="opening ? 'true' : 'false'">
+					<div class="upload-head">
+						<div>
+							<h2 id="protocol-title" tabindex="-1">Протокол КХА № {{ protocol.number }} от {{ protocol.date || '—' }}</h2>
+							<p class="hint">{{ locked ? 'Выдан' : 'Черновик' }}, изменён {{ formatTime(protocol.updatedAt) }}</p>
+						</div>
+					</div>
+					<p class="notice" v-if="locked" role="status">Протокол выдан {{ formatTime(protocol.issuesAt) }} и закрыт для правок. Чтобы поправить или удалить его, откройте для правки.
+						<button class="btn" type="button" id="reopen" @click="reopen">Открыть для правки</button></p>
+					<p class="hint" v-else-if="protocol.issuesAt">PDF уже открывали: {{ formatTime(protocol.issuesAt) }} протокол станет выданным и закроется для правок сам. Закрыть раньше — «Закрыть для правок».</p>
+					<p class="hint" v-else>После первого PDF протокол сам закроется для правок через сутки.</p>
+					<div class="alert-box" v-if="alertList.length && !locked" aria-labelledby="pdf-alert-title">
+						<p id="pdf-alert-title"><strong>{{ unprintable ? 'PDF не соберётся:' : 'Перед PDF исправьте' }}</strong> {{ unprintable ? '' : '(ошибок: ' + alertList.length + ')' }}</p>
+						<ul>
+							<li v-for="(p, i) in alertList" :key="i"><button class="link-btn" type="button" @click="focusProblem(p)">{{ p.line }}</button></li>
+						</ul>
+					</div>
+					<div class="pdf-bar">
+						<button class="btn btn-primary" type="button" :aria-disabled="pdf.busy ? 'true' : 'false'" @click="openPdf"
+							:aria-describedby="alertList.length ? 'pdf-alert-title' : null">{{ pdf.busy ? 'Готовлю PDF…' : 'PDF' }}</button>
+						<button class="btn" type="button" v-if="!locked" @click="issueNow">Закрыть для правок</button>
+						<button class="btn btn-ghost" type="button" v-if="!locked" @click="deleteProtocol">Удалить</button>
+					</div>
+					<p class="error" v-if="pdf.error" role="alert">{{ pdf.error }}</p>
+					<p class="error" v-if="protocolError" role="alert">{{ protocolError }}</p>
+
+					<fieldset class="kha-editor" :disabled="locked || opening">
+						<legend class="sr-only">Протокол № {{ protocol.number }}</legend>
+						<div class="report-grid">
+							<div class="field">
+								<label for="f-number">Протокол КХА №</label>
+								<input class="input mono" id="f-number" :value="numberInput" @input="setNumber($event.target.value)" inputmode="numeric" maxlength="5"
+									:aria-invalid="hasProblem('number') ? 'true' : 'false'" :aria-describedby="fieldHint('number') ? 'f-number-hint' : null">
+								<span class="field-hint" id="f-number-hint" v-if="fieldHint('number')">{{ fieldHint('number') }}</span>
+								<span class="twin-actions" v-if="twin">
+									<button class="link-btn" type="button" @click="selectProtocol(twin.id)">Открыть № {{ twin.number }} от {{ twin.date || '—' }}</button>
+									<button class="link-btn" type="button" @click="useFreeNumber">Взять свободный № {{ freeNumber }}</button>
+								</span>
+							</div>
+							<div class="field">
+								<label for="f-date">от</label>
+								<div class="with-btn">
+									<input class="input" id="f-date" type="date" @click="openPicker" :value="toIsoDate(protocol.date)" @change="setDate('date', $event.target.value)"
+										:aria-invalid="isDate(protocol.date) ? 'false' : 'true'" :aria-describedby="fieldHint('date') ? 'f-date-hint' : null">
+									<button class="btn" type="button" @click="setToday">Сегодня</button>
+								</div>
+								<span class="field-hint" id="f-date-hint" v-if="fieldHint('date')">{{ fieldHint('date') }}</span>
+							</div>
+						</div>
+
+						<div class="kha-fields">
+							<label class="field span-2"><span>{{ fieldLabels.sampleName }}</span>
+								<input class="input" id="f-sampleName" v-model="protocol.fields.sampleName" maxlength="500"></label>
+							<div class="span-2 kha-samples" role="group" aria-labelledby="samples-title">
+								<p class="card-label" id="samples-title">Пробы — столбцы таблицы, по порядку</p>
+								<ol class="sample-list">
+									<li v-for="(s, i) in protocol.samples" :key="s.id">
+										<span class="mono sample-no">{{ i + 1 }}.</span>
+										<input class="input" v-model="s.label" maxlength="500" :aria-label="'Подпись пробы ' + (i + 1)">
+										<span class="hint sample-src">{{ s.label !== s.mark ? s.mark + ' · ' : '' }}{{ s.uploadName }}, стр. {{ s.row }}</span>
+										<span class="sample-tools">
+											<button class="btn btn-ghost" type="button" :id="'move-up-' + s.id" :disabled="i === 0" @click="moveSample(i, -1)" :aria-label="'Выше: ' + s.label">↑</button>
+											<button class="btn btn-ghost" type="button" :id="'move-down-' + s.id" :disabled="i === protocol.samples.length - 1" @click="moveSample(i, 1)" :aria-label="'Ниже: ' + s.label">↓</button>
+											<button class="btn btn-ghost" type="button" @click="removeSample(i)" :aria-label="'Убрать из протокола: ' + s.label">✕</button>
+										</span>
+									</li>
+								</ol>
+								<div class="sample-add">
+									<button class="btn" type="button" id="add-samples" @click="startAdding" :disabled="protocol.samples.length >= maxSamples">Добавить пробы</button>
+									<button class="btn btn-ghost" type="button" @click="refreshValues">Обновить значения из файла</button>
+									<span class="hint" v-if="tables.length > 1">В PDF {{ tables.length }} таблицы подряд: {{ tables.join(' + ') }} проб</span>
+								</div>
+								<div class="adding" v-if="adding.open" role="group" aria-label="Добавить пробы">
+									<div class="new-form-fields">
+										<label class="field"><span>Загрузка</span>
+											<select class="input" id="adding-upload" v-model="adding.uploadId" @change="loadAdding">
+												<option v-for="u in uploads" :key="u.id" :value="u.id">{{ u.name }} · {{ formatTime(u.uploadedAt) }}</option>
+											</select>
+										</label>
+										<label class="field"><span>Поиск</span>
+											<input class="input" type="search" v-model="adding.query" placeholder="маркировка"></label>
+									</div>
+									<p class="hint" v-if="!adding.data && !adding.error">Читаю пробы…</p>
+									<ul class="pick-list" v-if="adding.data">
+										<li v-for="s in addingSamples" :key="s.row">
+											<label><input type="checkbox" :checked="adding.rows.has(s.row)" :disabled="inProtocol(s)" @change="toggleAdding(s.row)">
+												<span class="mono">{{ s.mark }}</span>
+												<span class="hint" v-if="inProtocol(s)">уже в этом протоколе</span>
+												<span class="hint warn-text" v-else-if="sameMarkAt(s)">такая маркировка уже в протоколе — проба {{ sameMarkAt(s) }}</span>
+												<span class="hint" v-else>стр. {{ s.row }}<template v-if="s.protocols.length"> · в № {{ s.protocols.map((p) => p.number).join(', ') }}</template></span></label>
+										</li>
+									</ul>
+									<p class="hint" v-if="adding.data && !addingSamples.length">Нет проб под этот поиск</p>
+									<div class="sample-add">
+										<button class="btn btn-primary" type="button" :disabled="!adding.rows.size" :aria-disabled="adding.busy ? 'true' : 'false'" @click="addPicked">Добавить ({{ adding.rows.size }})</button>
+										<button class="btn btn-ghost" type="button" @click="adding.open = false">Отмена</button>
+									</div>
+									<p class="error" v-if="adding.error" role="alert">{{ adding.error }}</p>
+								</div>
+								<div class="notice" v-if="refreshed" role="status">
+									<p v-if="!refreshed.changes.length && !refreshed.sources.length && !refreshed.missing.length && !refreshed.ambiguous.length">Значения в файлах те же, что в протоколе{{ refreshed.manual.length ? ', но в протоколе есть ручные правки — они ниже' : '' }}.</p>
+									<p v-if="refreshed.preview"><strong>Из файлов придёт вот что. Проверьте, что пробы взяты из нужных загрузок, и нажмите «Применить».</strong></p>
+									<p v-else-if="refreshed.changes.length"><strong>Обновлено из файлов:</strong></p>
+									<template v-if="refreshed.sources.length">
+										<p>Пробы возьмутся из другой загрузки или строки:</p>
+										<ul>
+											<li v-for="(x, i) in refreshed.sources" :key="'s' + i">{{ x.label }}: было «{{ x.from }}», станет «{{ x.to }}»</li>
+										</ul>
+									</template>
+									<ul v-if="refreshed.changes.length">
+										<li v-for="(c, i) in refreshed.changes" :key="i">{{ c.label }}, {{ c.element }}: в файле было {{ shown(c.before) }}, {{ refreshed.preview ? 'станет' : 'стало' }} {{ shown(c.after) }}<template v-if="manualOf(c)"> — в PDF {{ refreshed.preview ? 'останется' : 'осталось' }} ручное {{ manualOf(c).value }}</template></li>
+									</ul>
+									<template v-if="refreshed.manual.length">
+										<p><strong>Исправлено вручную ({{ refreshed.manual.length }}):</strong> в PDF пойдут эти значения, а не значения файла.</p>
+										<ul>
+											<li v-for="m in refreshed.manual" :key="m.sampleId + ':' + m.key">{{ m.label }}, {{ m.element }}: в протоколе {{ m.value }}, в файле {{ shown(m.file) }}
+												<template v-if="m.take"> — <strong>возьмётся из файла при «Применить»</strong></template>
+												<button class="link-btn" type="button" @click="takeFile(m)" :aria-pressed="refreshed.preview ? (m.take ? 'true' : 'false') : null"
+													:aria-label="(m.take ? 'Оставить ручную правку: ' : 'Взять из файла: ') + m.label + ', ' + m.element">{{ m.take ? 'Оставить ручную' : 'Взять из файла' }}</button></li>
+										</ul>
+										<button class="btn btn-ghost" type="button" v-if="refreshed.manual.length > 1" @click="takeAllFiles">Взять всё из файла</button>
+									</template>
+									<p v-if="refreshed.missing.length">Нет ни в одной загрузке: {{ refreshed.missing.join(', ') }} — значения останутся прежними.</p>
+									<p v-if="refreshed.ambiguous.length">Маркировка повторяется в загрузке, непонятно, какая строка: {{ refreshed.ambiguous.join(', ') }} — значения останутся прежними.</p>
+									<div class="sample-add" v-if="refreshed.preview">
+										<button class="btn btn-primary" type="button" id="refresh-apply" @click="applyRefresh">Применить</button>
+										<button class="btn btn-ghost" type="button" @click="refreshed = null">Отмена</button>
+									</div>
+									<button class="btn btn-ghost" type="button" v-else @click="refreshed = null">Понятно</button>
+								</div>
+							</div>
+							<div class="field span-2">
+								<label for="f-customer">{{ fieldLabels.customer }}</label>
+								<input class="input" id="f-customer" v-model="protocol.fields.customer" maxlength="500" placeholder="Фамилия И.О. — фамилия попадёт в имя PDF"
+									:aria-invalid="hasProblem('customer') ? 'true' : 'false'" :aria-describedby="fieldHint('customer') ? 'f-customer-hint' : null">
+								<span class="field-hint" id="f-customer-hint" v-if="fieldHint('customer')">{{ fieldHint('customer') }}</span>
+							</div>
+							<div class="field span-2">
+								<label for="f-count">{{ fieldLabels.count }}</label>
+								<input class="input" id="f-count" v-model="protocol.fields.count" maxlength="500" placeholder="Например: Два образца. Не подкислены."
+									:aria-invalid="hasProblem('count') ? 'true' : 'false'" :aria-describedby="fieldHint('count') ? 'f-count-hint' : null">
+								<span class="field-hint" id="f-count-hint" v-if="fieldHint('count')">{{ fieldHint('count') }}</span>
+							</div>
+							<label class="field span-2"><span>{{ fieldLabels.document }}</span>
+								<input class="input" id="f-document" v-model="protocol.fields.document" maxlength="500"></label>
+							<div class="field">
+								<label for="f-received">{{ fieldLabels.received }}</label>
+								<input class="input" id="f-received" type="date" @click="openPicker" :value="toIsoDate(protocol.fields.received)" @change="setDate('received', $event.target.value)"
+									:class="{ 'to-check': toCheck('received') }" :aria-invalid="hasProblem('received') ? 'true' : 'false'"
+									:aria-describedby="fieldHint('received') ? 'f-received-hint' : null">
+								<span class="field-hint" id="f-received-hint" v-if="fieldHint('received')">{{ fieldHint('received') }}</span>
+							</div>
+							<div class="field">
+								<label for="f-analysed">{{ fieldLabels.analysed }}</label>
+								<input class="input" id="f-analysed" type="date" @click="openPicker" :value="toIsoDate(protocol.fields.analysed)" @change="setDate('analysed', $event.target.value)"
+									:class="{ 'to-check': toCheck('analysed') }" :aria-invalid="hasProblem('analysed') ? 'true' : 'false'"
+									:aria-describedby="fieldHint('analysed') ? 'f-analysed-hint' : null">
+								<span class="field-hint" id="f-analysed-hint" v-if="fieldHint('analysed')">{{ fieldHint('analysed') }}</span>
+							</div>
+							<p class="dates-check span-2" v-if="toCheck('received') || toCheck('analysed')">{{ toCheck('received') && toCheck('analysed') ? 'Даты поступления и анализа перешли' : 'Дата ' + (toCheck('received') ? 'поступления' : 'анализа') + ' перешла' }} из прошлого протокола — проверьте.
+								<button class="link-btn" type="button" @click="datesVerified">Даты верны</button></p>
+							<label class="field span-2"><span>{{ fieldLabels.preparation }}</span>
+								<input class="input" id="f-preparation" v-model="protocol.fields.preparation" maxlength="500"></label>
+							<label class="field span-2"><span>{{ fieldLabels.equipment }}</span>
+								<input class="input" id="f-equipment" v-model="protocol.fields.equipment" maxlength="500"></label>
+							<label class="field span-2"><span>{{ fieldLabels.method }}</span>
+								<textarea class="input" id="f-method" rows="3" v-model="protocol.fields.method" maxlength="2000"></textarea></label>
+						</div>
+
+						<details class="pdf-head" :open="textsOpen" @toggle="textsOpen = $event.target.open">
+							<summary>Шапка и подписи: реквизиты лаборатории, заголовки, сноски, исполнитель</summary>
+							<div class="kha-fields">
+								<label class="field span-2" v-for="(label, key) in textLabels" :key="key"><span>{{ label }}</span>
+									<textarea class="input" v-if="key === 'lab' || key === 'footnotes'" :id="'t-' + key" rows="4" v-model="protocol.texts[key]" :maxlength="fieldMax[key] || 500"></textarea>
+									<input class="input" v-else :id="'t-' + key" v-model="protocol.texts[key]" maxlength="500"></label>
+							</div>
+							<p class="hint">Тексты переходят в следующий новый протокол. В уже созданных протоколах не меняются.</p>
+						</details>
+
+						<div class="elements-bar">
+							<span>Элементы: {{ includedCount }} из {{ protocol.elements.length }}</span>
+							<button class="btn" type="button" id="elements-all" @click="setIncluded('all')">Выбрать все элементы</button>
+							<button class="btn" type="button" @click="setIncluded('none')">Снять все галки</button>
+							<button class="btn btn-ghost" type="button" @click="setIncluded('data')">Только с данными</button>
+							<button class="btn btn-ghost" type="button" @click="takeCatalog">Взять из справочника</button>
+						</div>
+						<p class="hint legend-line">
+							<span class="swatch is-manual"></span> изменено вручную
+							<span class="swatch is-empty"></span> пусто — в PDF «{{ empty }}»
+							<span class="swatch is-over"></span> выше ПДК (только здесь, в PDF не выделяется)
+							<span class="swatch is-long"></span> в PDF будет мелким или не поместится
+							· ПДК правится в своей ячейке только для этого протокола
+							<template v-if="cellStats.empty || cellStats.over || cellStats.manual"> · сейчас: пусто {{ cellStats.empty }}, выше ПДК {{ cellStats.over }}, вручную {{ cellStats.manual }}</template>
+						</p>
+						<div class="table-scroll">
+							<table class="elements kha-table">
+								<thead>
+									<tr>
+										<th class="c-check sticky-col"><input type="checkbox" :checked="allIncluded" :indeterminate="someIncluded" @change="setIncluded(allIncluded ? 'none' : 'all')"
+											:aria-label="allIncluded ? 'Снять все галки' : 'Выбрать все элементы'"></th>
+										<th class="sticky-col sticky-name">Элемент</th>
+										<th class="ctr">Символ</th>
+										<th class="ctr">Ед.</th>
+										<th class="num sample-head" v-for="(s, i) in protocol.samples" :key="s.id" :title="s.label">{{ i + 1 }}<span class="sample-head-label">{{ s.label }}</span></th>
+										<th class="ctr">ПДК</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr v-for="e in protocol.elements" :key="e.symbol + e.name" :class="{ 'is-off': !e.included }">
+										<td class="c-check sticky-col"><input type="checkbox" v-model="e.included" :aria-label="'В протокол: ' + e.name"></td>
+										<td class="sticky-col sticky-name">{{ e.name }}</td>
+										<td class="ctr mono">{{ e.symbol }}</td>
+										<td class="ctr">{{ e.unit }}</td>
+										<td v-for="(s, i) in protocol.samples" :key="s.id" class="value" :class="cellClass(s, e, i)">
+											<input class="cell mono" :value="cellValue(s, e)" :placeholder="empty" :title="cellTitle(s, e, i)" maxlength="30"
+												@change="onCell(s, e, $event)" :aria-label="e.name + ', проба ' + (i + 1) + ', ' + s.label">
+											<button v-if="isManual(s, e)" class="link-btn from-file" type="button" @click="fromFile(s, e)"
+												:aria-label="'Вернуть значение из файла, ' + e.name + ', проба ' + (i + 1) + ': ' + fileValue(s, e)">↺ из файла: {{ fileValue(s, e) }}</button>
+										</td>
+										<td class="ctr value" :class="{ 'is-manual': pdkChanged(e) }">
+											<input class="cell mono" v-model="e.pdk" :maxlength="elementLimits.pdk" placeholder="-" :title="pdkTitle(e)" @change="normalizePdk(e)" :aria-label="'ПДК в этом протоколе, ' + e.name">
+											<button v-if="pdkChanged(e)" class="link-btn from-file" type="button" @click="pdkFromCatalog(e)"
+												:aria-label="'Взять ПДК из справочника, ' + e.name + ': ' + (catalogPdk(e) || '-')">↺ справ.: {{ catalogPdk(e) || '-' }}</button>
+										</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+					</fieldset>
+				</section>
+			</div>
+		</div>
+
+		<div class="panel" role="tabpanel" id="panel-uploads" aria-labelledby="tab-uploads" v-show="tab === 'uploads'">
+			<label class="drop" :class="{ 'is-over': dropOver, 'is-busy': upload.busy }"
+				@dragover.prevent="dropOver = true" @dragleave="dropOver = false" @drop.prevent.stop="onDrop">
+				<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" @change="onPick" :aria-busy="upload.busy ? 'true' : 'false'">
+				<span class="drop-main" v-if="upload.busy">Загружаю {{ upload.name }}…</span>
+				<span class="drop-main" v-else>
+					<span class="file-name">Перетащите сюда файл .xlsx</span>
+					<span class="drop-sub">или нажмите, чтобы выбрать на компьютере. Пробы читаются с первой вкладки: подписи элементов в строке 1, маркировка в столбце A</span>
+				</span>
+			</label>
+			<p class="error" v-if="upload.error" role="alert">{{ upload.error }}</p>
+
+			<div class="history" v-if="uploads.length">
+				<nav class="uploads" aria-labelledby="uploads-title">
+					<h2 id="uploads-title" class="sr-only">Загрузки</h2>
+					<ul class="uploads-list">
+						<li v-for="u in uploads" :key="u.id">
+							<button class="upload-item" type="button" :aria-current="u.id === uploadId ? 'true' : null" @click="selectUpload(u.id)">
+								<span class="upload-when">{{ formatTime(u.uploadedAt) }}<span class="badge" v-if="u.current">последняя</span></span>
+								<span class="upload-name">{{ u.name }}</span>
+								<span class="upload-count">{{ plural(u.sampleCount, 'sample') }}</span>
+							</button>
+						</li>
+					</ul>
+					<p class="hint">История хранится {{ keep.keepDays }} дн., до {{ keep.keepMb }} МБ; старые загрузки удаляются сами. Протоколы от этого не пострадают.</p>
+				</nav>
+
+				<section class="upload-view" aria-labelledby="upload-title" v-if="selectedUpload">
+					<div class="upload-head">
+						<div>
+							<h2 id="upload-title" tabindex="-1">{{ selectedUpload.name }}</h2>
+							<p class="hint">{{ formatTime(selectedUpload.uploadedAt) }}<template v-if="uploadData">, вкладка «{{ uploadData.sheet }}»</template></p>
+						</div>
+						<button v-if="!selectedUpload.current" class="btn btn-ghost" type="button" @click="deleteUpload">Удалить загрузку</button>
+						<p class="hint" v-else>Последнюю загрузку удалить нельзя — загрузите правильный файл, он станет последней.</p>
+					</div>
+					<p class="error" v-if="uploadError" role="alert">{{ uploadError }}</p>
+					<p class="hint" v-else-if="!uploadData">Читаю пробы…</p>
+					<template v-if="uploadData">
+						<div class="notice" v-if="uploadData.unknownHeaders.length || uploadData.missingElements.length || uploadData.duplicates.length || uploadData.tooMany">
+							<p v-if="uploadData.unknownHeaders.length">Столбцы файла, которых нет в справочнике (в протокол не попадут): {{ uploadData.unknownHeaders.join(', ') }}.</p>
+							<p v-if="uploadData.missingElements.length">Элементы справочника без столбца в файле (в новых протоколах будут сняты): {{ uploadData.missingElements.join(', ') }}.</p>
+							<p v-if="uploadData.duplicates.length">Подпись столбца повторяется, взят первый столбец: {{ uploadData.duplicates.join(', ') }}.</p>
+							<p v-if="uploadData.tooMany">В файле больше 500 проб — показаны первые 500.</p>
+						</div>
+						<div class="create-bar" role="group" aria-label="Новый протокол">
+							<div class="field" v-if="needFirstNumber">
+								<label for="first-number">Первый номер протокола {{ next.year }} года</label>
+								<input class="input mono" id="first-number" v-model="create.firstNumber" inputmode="numeric" aria-describedby="first-number-hint">
+								<span class="hint" id="first-number-hint">Дальше номера пойдут по порядку. С нового года сайт спросит снова</span>
+							</div>
+							<button class="btn btn-primary" type="button" :disabled="!picked.size" :aria-disabled="create.busy ? 'true' : 'false'" @click="createProtocol">
+								{{ create.busy ? 'Создаю…' : 'Создать протокол (' + picked.size + ')' }}</button>
+							<button class="btn" type="button" v-if="protocol && !locked" :disabled="!picked.size" :aria-disabled="create.busy ? 'true' : 'false'" @click="addToOpen">
+								Добавить в протокол № {{ protocol.number }} ({{ picked.size }})</button>
+							<span class="hint" v-if="!picked.size">Отметьте пробы для протокола</span>
+							<span class="hint warn-text" v-else-if="hiddenPicked">Отмечено {{ picked.size }}, из них поиск скрывает {{ hiddenPicked }} — они тоже войдут в протокол.
+								<button class="link-btn" type="button" @click="sampleQuery = ''">Показать все</button></span>
+							</div>
+						<p class="error" v-if="create.error && !newForm.open" role="alert">{{ create.error }}</p>
+						<div class="sample-tools">
+							<label class="field sample-search"><span>Поиск</span>
+								<input class="input" id="sample-search" type="search" v-model="sampleQuery" placeholder="маркировка"></label>
+						</div>
+						<div class="table-scroll">
+							<table class="elements kha-samples-table">
+								<thead>
+									<tr>
+										<th class="c-check"><input type="checkbox" :checked="allPicked" @change="togglePickAll" aria-label="Отметить все показанные пробы"></th>
+										<th>Маркировка</th>
+										<th class="num">Стр.</th>
+										<th class="num">Элементов с данными</th>
+										<th>В протоколах</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr v-for="s in visibleSamples" :key="s.row">
+										<td class="c-check"><input type="checkbox" :id="'pick-' + s.row" :checked="picked.has(s.row)" @change="togglePick(s.row)"></td>
+										<td class="mono"><label class="pick-label" :for="'pick-' + s.row">{{ s.mark }}</label></td>
+										<td class="num mono">{{ s.row }}</td>
+										<td class="num">{{ s.filled }}</td>
+										<td><span v-for="p in s.protocols" :key="p.id" class="chip is-quiet">№ {{ p.number }}</span></td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+						<p class="hint" v-if="!visibleSamples.length">Нет проб под этот поиск</p>
+					</template>
+				</section>
+			</div>
+		</div>
+
+		<section class="register panel" role="tabpanel" id="panel-elements" aria-labelledby="tab-elements" v-show="tab === 'elements'">
+			<div class="register-head">
+				<h2 id="elements-title">Справочник элементов <span class="count">{{ catalog.length }}</span></h2>
+				<p class="hint">Порядок строк — порядок в протоколе: тяните строку за ⋮⋮ или встаньте на него клавишей Tab и нажимайте Alt+↑/↓. Элемент берёт значение из столбца Excel с подписью в строке 1: по умолчанию это символ.
+					Правки меняют только новые протоколы и кнопку «Взять из справочника» в черновике.</p>
+			</div>
+			<div class="table-scroll">
+				<table class="elements">
+					<thead>
+						<tr>
+							<th class="c-handle"><span class="sr">Порядок</span></th>
+							<th class="c-name">Название</th>
+							<th>Символ</th>
+							<th>Столбец в Excel</th>
+							<th>Ед. изм.</th>
+							<th>ПДК</th>
+							<th>В файле</th>
+							<th class="c-del"><span class="sr">Удалить</span></th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="(e, index) in catalog" :key="e._id" :class="{ 'is-drag': drag.from === index, 'is-drop': drag.over === index && drag.from !== null && drag.from !== index }"
+							@dragover="rowDragOver(index, $event)" @drop="rowDrop(index, $event)" @dragend="dragEnd">
+							<td class="c-handle nowrap">
+								<span class="handle" role="button" tabindex="0" draggable="true" :id="'handle-' + e._id" :aria-label="'Переместить ' + (e.name || 'элемент') + ', Alt со стрелками'"
+									@dragstart="dragStart(index, $event)" @keydown.alt.up.prevent="moveByKey(index, -1)" @keydown.alt.down.prevent="moveByKey(index, 1)">⋮⋮</span>
+								<button class="btn btn-ghost" type="button" :id="'el-up-' + e._id" :disabled="index === 0" @click="moveElement(index, -1)" :aria-label="'Выше: ' + e.name">↑</button>
+								<button class="btn btn-ghost" type="button" :id="'el-down-' + e._id" :disabled="index === catalog.length - 1" @click="moveElement(index, 1)" :aria-label="'Ниже: ' + e.name">↓</button>
+							</td>
+							<td class="c-name"><input class="cell" :id="'name-' + e._id" v-model="e.name" :maxlength="elementLimits.name" :aria-label="'Название, строка ' + (index + 1)"></td>
+							<td><input class="cell mono w-col" :id="'symbol-' + e._id" v-model="e.symbol" :maxlength="elementLimits.symbol" :aria-label="'Символ, ' + e.name"></td>
+							<td><input class="cell mono w-page" :id="'header-' + e._id" v-model="e.header" :placeholder="e.symbol" :maxlength="elementLimits.header" :aria-label="'Подпись столбца в Excel, ' + e.name"></td>
+							<td><input class="cell w-unit" v-model="e.unit" :maxlength="elementLimits.unit" :aria-label="'Единица измерения, ' + e.name"></td>
+							<td><input class="cell mono w-num" v-model="e.pdk" :maxlength="elementLimits.pdk" :aria-label="'ПДК, ' + e.name"></td>
+							<td class="ctr">{{ headers.length ? (inFile(e) ? 'есть' : 'нет') : '' }}</td>
+							<td class="c-del">
+								<button class="btn btn-ghost del" type="button" @click="removeElement(index)" :aria-label="'Удалить ' + e.name" title="Удалить строку">✕</button>
+							</td>
+						</tr>
+					</tbody>
+					<tfoot>
+						<tr>
+							<td></td>
+							<td colspan="7">
+								<form class="add" @submit.prevent="addElement">
+									<input class="input" id="new-name" ref="newName" v-model="newName" :maxlength="elementLimits.name" placeholder="Название элемента" aria-label="Название нового элемента">
+									<button class="btn" type="submit" :disabled="!newName.trim()">Добавить элемент</button>
+								</form>
+							</td>
+						</tr>
+					</tfoot>
+				</table>
+			</div>
+			<div class="element-problems" v-if="catalogProblems.length" role="region" aria-label="Ошибки в справочнике">
+				<p><b>Проверьте справочник — с такими строками протокол напечатает «не опр.» или одинаковые строки:</b></p>
+				<ul>
+					<li v-for="(p, i) in catalogProblems.slice(0, 10)" :key="i"><button class="link-btn" type="button" @click="focusCatalogProblem(p)">{{ p.text }}</button></li>
+				</ul>
+				<p class="hint" v-if="catalogProblems.length > 10">и ещё {{ catalogProblems.length - 10 }}</p>
+			</div>
+			<dl class="legend">
+				<dt>Столбец в Excel</dt><dd>подпись в строке 1 первой вкладки; пусто — символ элемента</dd>
+				<dt>ПДК</dt><dd>печатается в последнем столбце как есть; «-» — не нормируется</dd>
+				<dt>В файле</dt><dd>есть ли такой столбец в последней загрузке</dd>
+			</dl>
+		</section>
+	</main>
+
+	<dialog class="page-dialog" ref="dialog" aria-labelledby="dialog-title" :aria-describedby="dialog && (dialog.warning || dialog.list.length) ? 'dialog-text dialog-warning' : 'dialog-text'"
+		@close="answerDialog(false)" @click="dialogClick">
+		<div class="page-dialog-body" v-if="dialog">
+			<h2 id="dialog-title">{{ dialog.title }}</h2>
+			<p id="dialog-text">{{ dialog.text }}</p>
+			<div class="alert-box" id="dialog-warning" v-if="dialog.warning || dialog.list.length">
+				<p v-if="dialog.warning">{{ dialog.warning }}</p>
+				<p v-if="dialog.list.length"><strong>{{ dialog.listTitle }}</strong></p>
+				<ul v-if="dialog.list.length"><li v-for="(line, i) in dialog.list" :key="i">{{ line }}</li></ul>
+			</div>
+			<div class="dialog-actions">
+				<button class="btn" :class="dialog.danger ? 'btn-danger' : 'btn-primary'" type="button" @click="answerDialog(true)">{{ dialog.ok }}</button>
+				<button class="btn btn-ghost" type="button" autofocus @click="answerDialog(false)">Отмена</button>
+				</div>
+				</div>
+				</dialog>
+
+	
+</div>
+</body>
+</html>

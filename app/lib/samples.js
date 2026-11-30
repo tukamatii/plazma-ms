@@ -19,7 +19,7 @@ const MARK = /^(.*?)(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(.*)$/s;
 const pad2 = (s) => s.padStart(2, '0');
 const formatDate = (d) => `${pad2(String(d.getUTCDate()))}.${pad2(String(d.getUTCMonth() + 1))}.${d.getUTCFullYear()}`;
 
-// «1М23.11.2026 Семенов 9981» → дата отбора «23.11.2026», заказчик «Семенов 9981»
+// «1М23.11.2026 Иванов 9981» → дата отбора «23.11.2026», заказчик «Иванов 9981»
 const parseMark = (mark) => {
 	const m = MARK.exec(mark);
 	if (!m) return { zakaz4ik: '', dateOtb: '', obem: '' };

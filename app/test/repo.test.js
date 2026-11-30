@@ -29,7 +29,7 @@ test('все модули приложения проходят node --check', (
 
 test('deploy.sh не отправляет на сервер локальные секреты и рабочие файлы', () => {
 	const script = fs.readFileSync(path.join(repo, 'deploy.sh'), 'utf8');
-	for (const excluded of ['data/', '.env', '.env.dev', '.claude/', '.specify/', 'specs/', 'traefik/acme/']) {
+	for (const excluded of ['data/', '.env', '.env.dev', '.claude/', '.specify/', 'specs/', '.github/', 'traefik/acme/']) {
 		assert.ok(script.includes(`--exclude='${excluded}'`), excluded);
 	}
 });
@@ -50,13 +50,14 @@ test('fail2ban считает только неудачные попытки в�
 		ClientHost: '203.0.113.7', DownstreamStatus: status, RequestMethod: method, RequestPath: path, StartUTC: '2026-11-28T10:00:00.123456789Z',
 	});
 	// /api/login — адрес до переезда под /sea, его шлёт прод на старой версии
-	for (const p of ['/sea/api/login', '/sea/api/login?x=1', '/api/login', '/api/login?x=1']) {
+	for (const p of ['/sea/api/login', '/sea/api/login?x=1', '/kha/api/login', '/kha/api/login?x=1', '/api/login', '/api/login?x=1']) {
 		assert.equal(re.exec(line('POST', p, 401))?.groups.host, '203.0.113.7', p);
 	}
 	for (const [method, p, status] of [
 		['POST', '/sea/api/uploads/1/samples/7/delete', 401], ['PUT', '/sea/api/settings', 401], ['POST', '/sea/api/logout', 401],
 		['POST', '/sea/api/login', 204], ['GET', '/sea/api/login', 401], ['POST', '/sea/api/login/', 401], ['POST', '/sea/api/loginx', 401],
 		['POST', '/SEA/api/login', 401], ['POST', '/other/api/login', 401], ['POST', '/sea/sea/api/login', 401],
+		['POST', '/KHA/api/login', 401], ['POST', '/kha/api/login/', 401], ['POST', '/kha/api/protocols', 401], ['POST', '/kha/api/login', 204],
 		['POST', '/api/uploads/1/samples/7/delete', 401], ['POST', '/api/login', 204], ['POST', '/api/login/', 401],
 	]) assert.equal(re.test(line(method, p, status)), false, `${method} ${p} ${status}`);
 });

@@ -4,3 +4,4 @@ traefik/acme/
 traefik/logs/
 node_modules/
 .env.dev
+app/build.json

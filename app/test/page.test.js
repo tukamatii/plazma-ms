@@ -1,4 +1,4 @@
-// Логика страницы без браузера: app.js в vm, fetch и confirm подменены, computed — геттеры,
+// Логика страницы без браузера: app.js в vm, fetch и окно подтверждения подменены, computed — геттеры,
 // методы привязаны к объекту. Шаблон и Vue не участвуют — проверяется поведение методов.
 
 const test = require('node:test');
@@ -23,13 +23,14 @@ const page = (routes) => {
 	};
 	vm.runInNewContext(src, {
 		Vue, console, URLSearchParams, Blob: class {}, setTimeout, clearTimeout, fetch, AbortController, Intl,
-		location: { hash: '', search: '', pathname: '/' }, history: { replaceState() {} }, confirm: () => true,
+		location: { hash: '', search: '', pathname: '/' }, history: { replaceState() {} },
 		document: { getElementById: () => null }, window: {}, matchMedia: () => ({ matches: false }),
 	});
 	const app = Object.assign({}, options.data());
 	for (const [k, f] of Object.entries(options.computed)) Object.defineProperty(app, k, { get: f.bind(app) });
 	for (const [k, f] of Object.entries(options.methods)) app[k] = f.bind(app);
-	app.$refs = {};
+	// окно подтверждения сразу отвечает «да», как раньше confirm
+	app.$refs = { dialog: { open: false, showModal() { app.answerDialog(true); }, close() {} } };
 	app.$watch = () => {};
 	return { app, calls };
 };
@@ -144,4 +145,24 @@ test('даты: календарь гггг-мм-дд ⇄ дд.мм.гггг, ч
 	assert.equal(app.fromIsoDate('2026-12-05'), '05.12.2026');
 	for (const bad of ['', '5.12.2026', '2026-12-05', null]) assert.equal(app.toIsoDate(bad), '', String(bad));
 	assert.equal(app.fromIsoDate(''), '');
+});
+
+test('подтверждение окном страницы: «Отмена» не удаляет загрузку, «Удалить» удаляет', async () => {
+	const { app, calls } = page((m, url) => {
+		if (m === 'GET' && url === 'api/uploads') return { json: { uploads: [{ id: 2, current: true }], keepDays: 1, keepMb: 1 } };
+		if (url.startsWith('api/uploads/2/samples')) return { json: { upload: { sampleCount: 0 }, samples: [] } };
+		if (url === 'api/counter') return { json: { year: 2026, next: 1 } };
+		return { json: {} };
+	});
+	Object.assign(app, { uploads: [{ id: 1, name: 'old.xlsx', current: false }, { id: 2, current: true }], uploadId: 1 });
+	let answer = false, title = '';
+	app.$refs.dialog.showModal = () => {
+		title = app.dialog.title;
+		app.answerDialog(answer);
+	};
+	await app.deleteUpload();
+	assert.deepEqual([title, calls.some((c) => c.method === 'DELETE')], ['Удалить загрузку «old.xlsx»?', false]);
+	answer = true;
+	await app.deleteUpload();
+	assert.deepEqual(plain(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)), ['api/uploads/1']);
 });

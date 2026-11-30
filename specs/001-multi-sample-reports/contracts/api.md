@@ -89,8 +89,8 @@
 {
   "upload": { "id": 12, "name": "…", "uploadedAt": "…", "current": true },
   "samples": [{
-    "row": 7, "mark": "1М23.11.2026 Семенов 9981",
-    "number": "1М23.11.2026 Семенов 9981", "zakaz4ik": "Семенов 9981", "dateOtb": "23.11.2026", "obem": "",
+    "row": 7, "mark": "1М23.11.2026 Иванов 9981",
+    "number": "1М23.11.2026 Иванов 9981", "zakaz4ik": "Иванов 9981", "dateOtb": "23.11.2026", "obem": "",
     "include": true,
     "counts": { "ok": 50, "high": 4, "low": 2, "below": 3, "nodata": 1, "invalid": 0 }
   }],
@@ -103,7 +103,7 @@
 ### `PATCH /api/uploads/:id/samples`
 
 ```json
-{ "edits": [{ "mark": "1М23.11.2026 Семенов 9981", "number": "…", "zakaz4ik": "…", "dateOtb": "…", "obem": "120", "include": true }] }
+{ "edits": [{ "mark": "1М23.11.2026 Иванов 9981", "number": "…", "zakaz4ik": "…", "dateOtb": "…", "obem": "120", "include": true }] }
 ```
 
 Upsert по `(id, mark)`; поля, равные значениям по умолчанию, не хранятся. ≤ 1000 правок,

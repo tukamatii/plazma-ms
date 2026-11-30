@@ -26,9 +26,20 @@ sync_to() {
         --exclude='.specify/' \
         --exclude='specs/' \
         --exclude='.plans/' \
+        --exclude='.github/' \
         --exclude='.env' \
         --exclude='.env.dev' \
         ./ "$HOST:$1/"
+}
+
+# Версия, коммит и дата сборки для подвала стартовой страницы; ветка — для значка тестов GitHub
+write_build() {
+    local version commit
+    version="$(sed -n 's/.*image: "plazma:\([^"]*\)".*/\1/p' docker-compose.yml | head -n 1)"
+    commit="$(git rev-parse --short HEAD)"
+    git diff --quiet HEAD -- . || commit="$commit+правки"
+    printf '{"version":"%s","commit":"%s","built":"%s","branch":"%s"}\n' \
+        "$version" "$commit" "$(TZ=Europe/Moscow date +%d.%m.%Y)" "$1" > app/build.json
 }
 
 case "$TARGET" in
@@ -37,6 +48,7 @@ case "$TARGET" in
             echo "Нет .env — скопируйте и заполните: cp .env.example .env" >&2
             exit 1
         fi
+        write_build main
         sync_to "$PROD_DIR"
         scp -q .env "$HOST:$PROD_DIR/.env"
         ssh "$HOST" "cd $PROD_DIR && chmod 600 .env && \
@@ -47,6 +59,7 @@ case "$TARGET" in
             echo "Нет .env.dev — скопируйте и заполните: cp .env.dev.example .env.dev" >&2
             exit 1
         fi
+        write_build dev
         sync_to "$DEV_DIR"
         scp -q .env.dev "$HOST:$DEV_DIR/.env"
         ssh "$HOST" "cd $DEV_DIR && chmod 600 .env && \

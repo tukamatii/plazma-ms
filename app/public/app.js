@@ -151,6 +151,10 @@ createApp({
 		drag: { from: null, over: null },
 		newName: '',
 		toast: null,
+		// окно подтверждения страницы вместо системного confirm(): { title, text, warning, list, listTitle, ok, danger }
+		dialog: null,
+		// уходим со страницы сами (выход, другой анализ): системное «Покинуть сайт?» не нужно
+		leaving: false,
 		announce: '',
 	}),
 
@@ -314,7 +318,7 @@ createApp({
 			this.save.error = 'не удалось загрузить данные (' + e.message + '), обновите страницу';
 		}
 		window.addEventListener('beforeunload', (e) => {
-			if (!this.dirty) return;
+			if (!this.dirty || this.leaving) return;
 			e.preventDefault();
 			e.returnValue = '';
 		});
@@ -334,17 +338,34 @@ createApp({
 			if (apps?.open && !apps.contains(e.target)) apps.open = false;
 		});
 		document.addEventListener('keydown', (e) => {
+			// Ctrl+Z, пока видно уведомление с «Вернуть»: до кнопки с клавиатуры далеко. В полях — их собственная отмена
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && this.toast?.undo && !e.target.closest?.('input, textarea, select')) {
+				e.preventDefault();
+				this.toast.undo();
+				return;
+			}
 			const apps = document.getElementById('apps');
 			if (e.key !== 'Escape' || !apps?.open) return;
 			apps.open = false;
 			apps.querySelector('summary').focus();
 		});
+		// ссылки шапки (другой анализ, все анализы) — через сохранение и окно страницы, а не системное окно браузера
+		document.addEventListener('click', (e) => {
+			const link = e.target.closest?.('.topbar a[href]');
+			if (!link || e.ctrlKey || e.metaKey || e.shiftKey || link.target === '_blank') return;
+			e.preventDefault();
+			this.leaveTo(link.href);
+		});
 		// файл, брошенный мимо зоны загрузки, браузер иначе откроет вместо страницы
 		const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
 		window.addEventListener('dragover', (e) => isFileDrag(e) && e.preventDefault());
+		// файл, брошенный на любую вкладку, загружается так же, как в зону загрузки
 		window.addEventListener('drop', (e) => {
-			if (isFileDrag(e)) e.preventDefault();
+			if (!isFileDrag(e)) return;
+			e.preventDefault();
 			this.dropOver = false;
+			if (this.tab !== 'upload') this.setTab('upload');
+			this.onDrop(e);
 		});
 	},
 
@@ -448,8 +469,11 @@ createApp({
 			this.renumber.busy = true;
 			const taken = await this.takenWarning(first, first + count - 1, this.uploadId);
 			this.renumber.busy = false;
-			if (!confirm(`Пробы этой загрузки получат номера с ${number(first)} по ${number(first + count - 1)}. `
-				+ 'Номера, поправленные вручную, тоже заменятся.' + (taken ? '\n\n' + taken : '') + '\n\nПеренумеровать?')) return;
+			if (!(await this.ask({
+				title: 'Перенумеровать пробы?',
+				text: `Пробы этой загрузки получат номера с ${number(first)} по ${number(first + count - 1)}. Номера, поправленные вручную, тоже заменятся.`,
+				warning: taken, ok: 'Перенумеровать', danger: !!taken,
+			}))) return;
 			this.renumber.busy = true;
 			try {
 				if (!(await this.saveNow())) throw new Error('сначала нужно сохранить изменения: ' + this.save.error);
@@ -551,7 +575,7 @@ createApp({
 		},
 		async deleteUpload() {
 			const upload = this.selectedUpload;
-			if (!upload || !confirm(`Удалить загрузку «${upload.name}» вместе с правками её проб?`)) return;
+			if (!upload || !(await this.ask({ title: `Удалить загрузку «${upload.name}»?`, text: 'Вместе с ней удалятся правки её проб.', ok: 'Удалить', danger: true }))) return;
 			try {
 				await api('DELETE', `api/uploads/${upload.id}`);
 				this.applyUploads(await api('GET', 'api/uploads'));
@@ -1027,8 +1051,9 @@ createApp({
 		onDrop(e) {
 			this.dropOver = false;
 			this.drag.over = null;
-			const file = e.dataTransfer.files[0];
-			if (file && !this.upload.busy) this.sendExcel(file);
+			const files = e.dataTransfer.files;
+			if (files.length > 1) this.showToast(`Перетащили файлов: ${files.length}. Загружаю только первый — ${files[0].name}`);
+			if (files[0] && !this.upload.busy) this.sendExcel(files[0]);
 		},
 		async sendExcel(file) {
 			this.upload.error = '';
@@ -1053,7 +1078,7 @@ createApp({
 			this.counter.error = '';
 			if (changed) {
 				const taken = await this.takenWarning(first, 99999);
-				if (taken && !confirm(taken + '\n\nВсё равно загрузить файл с первым № ' + first + '?')) return;
+				if (taken && !(await this.ask({ title: `Загрузить файл с первым № ${first}?`, text: 'Такие номера уже выдавались.', warning: taken, ok: 'Всё равно загрузить', danger: true }))) return;
 			}
 			const hadUploads = this.uploads.length > 0;
 			this.upload.busy = true;
@@ -1128,7 +1153,7 @@ createApp({
 					throw new Error('нужен список элементов, как в «Скачать пороги»');
 				}
 				const now = this.arrDiagram.length;
-				if (!confirm(`Заменить все ${now} строк порогов на ${list.length} из файла «${file.name}»?`)) return;
+				if (!(await this.ask({ title: 'Заменить пороги?', text: `Все ${now} строк порогов заменятся на ${list.length} из файла «${file.name}». Вернуть можно кнопкой в уведомлении.`, ok: 'Заменить' }))) return;
 				const before = this.arrDiagram;
 				this.arrDiagram = list.map((d) => withId(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v == null ? '' : String(v)]))));
 				this.showToast(`Загружено строк: ${list.length}`, () => {
@@ -1153,7 +1178,7 @@ createApp({
 			clearTimeout(this.toastTimer);
 			this.toast = { text, undo };
 			this.toastTimer = setTimeout(() => (this.toast = null), undo ? TOAST_UNDO_MS : TOAST_MS);
-			if (undo) this.say(text + '. Вернуть можно кнопкой во всплывающем сообщении внизу страницы');
+			if (undo) this.say(text + '. Вернуть — Ctrl+Z или кнопка «Вернуть» в уведомлении');
 		},
 		pauseToast() {
 			clearTimeout(this.toastTimer);
@@ -1196,8 +1221,47 @@ createApp({
 			this.drag.over = null;
 		},
 
+		// Подтверждение окном страницы: true — «да», false — «Отмена», Escape или щелчок мимо окна
+		ask(options) {
+			if (this.dialogResolve) this.dialogResolve(false);
+			this.dialog = { text: '', warning: '', list: [], listTitle: '', danger: false, ...options };
+			return new Promise((resolve) => {
+				this.dialogResolve = resolve;
+				nextTick(() => this.$refs.dialog?.showModal?.());
+			});
+		},
+		answerDialog(ok) {
+			const resolve = this.dialogResolve;
+			this.dialogResolve = null;
+			if (this.$refs.dialog?.open) this.$refs.dialog.close();
+			this.dialog = null;
+			if (resolve) resolve(ok);
+		},
+		// щелчок по затемнению вокруг окна — это щелчок по самому <dialog>
+		dialogClick(e) {
+			if (e.target === e.currentTarget) this.answerDialog(false);
+		},
+
+		// Перед уходом со страницы: всё сохранить; не вышло — спросить окном страницы. true — можно уходить
+		async readyToLeave(action) {
+			const saved = await this.saveNow();
+			const blocked = this.save.conflict && (this.dirtySettings || this.dirtyArchive);
+			if (saved && !blocked) return true;
+			const why = String(this.save.error || 'изменения не дошли до сервера').replace(/, повторю через \d+ с$/, '');
+			return this.ask({
+				title: 'Последние правки не сохранены',
+				text: `Причина: ${why}. Если ${action}, они пропадут.`,
+				ok: action === 'выйти' ? 'Выйти' : 'Перейти', danger: true,
+			});
+		},
+		async leaveTo(href) {
+			if (!(await this.readyToLeave('перейти'))) return;
+			this.leaving = true;
+			location.href = href;
+		},
 		async logout() {
-			if (!(await this.saveNow()) && !confirm(`Правки не сохранены (${this.save.error}). Всё равно выйти?`)) return;
+			if (!(await this.readyToLeave('выйти'))) return;
+			this.leaving = true;
 			await api('POST', 'api/logout').catch(() => {});
 			location.replace('login');
 		},
