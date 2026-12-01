@@ -40,6 +40,8 @@ try {
 	khaStore = openKhaStore({ db: store.db, defaultsDir: path.join(__dirname, 'defaults') });
 	const removed = store.prune(history) + khaStore.prune(history);
 	if (removed) console.log('Автоочистка: удалено загрузок', removed);
+	const protocols = khaStore.pruneProtocols(history);
+	if (protocols) console.log('Автоочистка: удалено протоколов КХА', protocols);
 } catch (e) {
 	console.error('Хранилище недоступно:', e.message);
 	process.exit(1);
@@ -92,6 +94,19 @@ app.set('trust proxy', false);
 // /API/login и /api/login/ не должны считаться входом: fail2ban ищет точный путь
 app.set('case sensitive routing', true);
 app.set('strict routing', true);
+
+// CSP: скрипты и запросы только к своему сайту, картинка — ещё значок тестов с GitHub. 'unsafe-eval' нужен Vue:
+// шаблоны страниц компилируются в браузере. PDF и ZIP без CSP: встроенный просмотрщик PDF в браузере она ломает
+const CSP = [
+	"default-src 'self'", "script-src 'self' 'unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: https://github.com",
+	"object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+	if (!/\/(pdf|zip)$/.test(req.path)) res.set('Content-Security-Policy', CSP);
+	res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+	next();
+});
+
 
 // ok, только если база читается и в папку можно писать — иначе сохранение сломано, хотя процесс жив
 app.get('/healthz', (req, res) => {
@@ -196,7 +211,7 @@ sea.post('/api/uploads', xlsxBody(), async (req, res) => {
 	try {
 		workbook = await readXlsx(body);
 	} catch (e) {
-		if (e instanceof UploadError) return fail(res, 400, e.message);
+		if (e instanceof UploadError) return fail(res, e.status, e.message);
 		throw e;
 	}
 	const name = uploadName(req);

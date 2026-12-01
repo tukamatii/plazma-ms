@@ -259,6 +259,24 @@ test('выдача: через сутки после первого PDF прав
 	assert.equal(kha.listProtocols().length, 1);
 });
 
+test('автоочистка протоколов как у загрузок: старше срока и сверх места, последний живой остаётся, номера не повторяются', async (t) => {
+	const { kha } = tempStore(t);
+	const upload = kha.addUpload({ name: 'a.xlsx', xlsx: fixture, parsed: await parsed() });
+	const data = newProtocol({ previous: null, catalog, upload: kha.getUpload(upload.id), rows: [2], number: 1 }).data;
+	const [, , third] = [1, 2, 3].map((number) => kha.createProtocol({ number, year: 2026, data }));
+	const now = Date.now();
+	assert.equal(kha.pruneProtocols({ keepDays: 365, keepMb: 50, now }), 0);
+	// через год старые стираются вместе с корзиной, но последний живой остаётся: из него новый берёт поля
+	kha.deleteProtocol(third.id);
+	assert.equal(kha.pruneProtocols({ keepDays: 365, keepMb: 50, now: now + 366 * 24 * 3600 * 1000 }), 2);
+	assert.deepEqual([kha.listProtocols().map((p) => p.number), kha.trashCount(), kha.nextNumber(2026)], [[2], 0, 4]);
+	// сверх места — от старых к новым
+	kha.createProtocol({ number: 4, year: 2026, data });
+	assert.equal(kha.pruneProtocols({ keepDays: 365, keepMb: 0, now }), 1);
+	assert.deepEqual(kha.listProtocols().map((p) => p.number), [4]);
+});
+
+
 test('база схемы 5 получает таблицы КХА, данные моря целы, повторный старт безопасен', (t) => {
 	const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plazma-kha-'));
 	t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));

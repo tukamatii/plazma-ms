@@ -57,14 +57,13 @@ const khaRouter = ({ router, store, history }) => {
 	});
 
 	router.post('/api/uploads', xlsxBody(), async (req, res) => {
-		let workbook;
+		let parsed;
 		try {
-			workbook = await readXlsx(req.body);
+			parsed = await readXlsx(req.body, parseWorkbook);
 		} catch (e) {
-			if (e instanceof UploadError) return fail(res, 400, e.message);
+			if (e instanceof UploadError) return fail(res, e.status, e.message);
 			throw e;
 		}
-		const parsed = parseWorkbook(workbook);
 		if (!parsed.rows.length) {
 			return fail(res, 400, `На первой вкладке${parsed.sheet ? ` «${parsed.sheet}»` : ''} не нашлось проб: нужны подписи элементов в строке 1, маркировка в столбце A и значения в строках ниже`);
 		}
@@ -139,6 +138,7 @@ const khaRouter = ({ router, store, history }) => {
 		if (!next) return res.status(400).json({ message: `Укажите первый номер протокола ${year} года`, needNumber: year });
 		if (!validNumber(next)) return fail(res, 400, NUMBER_TEXT);
 		const created = store.createProtocol(newProtocol({ previous: store.lastProtocol(), catalog: elements, upload, rows, number: next }));
+		store.pruneProtocols(history);
 		res.status(201).json({ protocol: created });
 	}));
 
@@ -178,7 +178,9 @@ const khaRouter = ({ router, store, history }) => {
 			return result;
 		});
 		if (!saved) return fail(res, 404, GONE);
+		store.pruneProtocols(history);
 		res.json({ protocol: saved, added });
+
 	}));
 
 	// Значения проб из файлов. Без apply — только показать, что изменится и откуда возьмутся пробы;

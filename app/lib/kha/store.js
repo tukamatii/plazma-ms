@@ -211,11 +211,34 @@ const openKhaStore = ({ db, defaultsDir }) => {
 		db.prepare('DELETE FROM kha_protocols WHERE id = ?').run(id);
 		return true;
 	});
+	// Протоколы чистятся как загрузки: старше keepDays и всё, что сверх keepMb от новых к старым, выданные и корзина тоже.
+	// Последний живой остаётся: из него новый протокол берёт поля. Номер стёртого второй раз не выдаётся
+	const pruneProtocols = ({ keepDays, keepMb, now = Date.now() }) => {
+		const removed = transaction(() => {
+			const last = db.prepare('SELECT max(id) AS id FROM kha_protocols WHERE deleted_at IS NULL').get().id;
+			const cutoff = new Date(now - keepDays * 24 * HOUR).toISOString();
+			const old = [];
+			let total = 0;
+			for (const row of db.prepare('SELECT id, number, year, created_at, length(CAST(data AS BLOB)) AS size FROM kha_protocols ORDER BY id DESC').all()) {
+				total += row.size;
+				if (row.id !== last && (row.created_at < cutoff || total > keepMb * 1024 * 1024)) old.push(row);
+			}
+			const remove = db.prepare('DELETE FROM kha_protocols WHERE id = ?');
+			for (const row of old) {
+				bumpCounter(row.year, row.number);
+				remove.run(row.id);
+			}
+			return old.length;
+		});
+		if (removed) db.exec('PRAGMA incremental_vacuum');
+		return removed;
+	};
 
 	return {
 		getSettings, saveElements, nextNumber, listUploads, getUpload, addUpload, deleteUpload, currentUploadId, prune,
 		getProtocol, listProtocols, lastProtocol, createProtocol, updateProtocol, markPdf, issueNow, reopen, deleteProtocol, restoreProtocol,
-		listTrash, trashCount, purgeProtocol,
+		listTrash, trashCount, purgeProtocol, pruneProtocols,
+
 	};
 };
 

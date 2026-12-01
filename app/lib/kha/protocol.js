@@ -161,22 +161,24 @@ const refreshSamples = (current, uploadIds, loadUpload) => {
 			if (!rows.length) continue;
 			pending.delete(s.id);
 			const row = rows.length === 1 ? rows[0] : upload.meta.id === s.uploadId ? rows.find((r) => r.row === s.row) : null;
-			if (row) found.set(s.id, { upload, row });
+			// из загрузки нужна только строка: книги целиком в памяти не копятся
+			if (row) found.set(s.id, { meta: upload.meta, row });
 			else ambiguous.push(`${s.label} (${upload.meta.name})`);
 		}
 	}
 	const samples = data.samples.map((s) => {
 		const hit = found.get(s.id);
 		if (!hit) return s;
-		if (hit.upload.meta.id !== s.uploadId || hit.row.row !== s.row) {
-			sources.push({ label: s.label, from: `${s.uploadName}, стр. ${s.row}`, to: `${hit.upload.meta.name}, стр. ${hit.row.row}` });
+		if (hit.meta.id !== s.uploadId || hit.row.row !== s.row) {
+			sources.push({ label: s.label, from: `${s.uploadName}, стр. ${s.row}`, to: `${hit.meta.name}, стр. ${hit.row.row}` });
 		}
 		for (const e of data.elements.filter((x) => x.included)) {
 			const key = keyOf(e);
 			const before = own(s.values, key) ?? null, after = own(hit.row.values, key) ?? null;
 			if (before !== after) changes.push({ sampleId: s.id, key, label: s.label, element: e.name, before, after });
 		}
-		return { ...s, uploadId: hit.upload.meta.id, uploadName: hit.upload.meta.name, row: hit.row.row, values: hit.row.values };
+		return { ...s, uploadId: hit.meta.id, uploadName: hit.meta.name, row: hit.row.row, values: hit.row.values };
+
 	});
 	const missing = data.samples.filter((s) => pending.has(s.id)).map((s) => s.label);
 	const manual = [];

@@ -3,3 +3,7 @@
 Unattended-Upgrade::Allowed-Origins {
 	"Docker:${distro_codename}";
 };
+// New kernel: reboot at night by itself (about a minute of downtime; boot order is checked)
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
