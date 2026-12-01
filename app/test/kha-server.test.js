@@ -221,9 +221,11 @@ describe('протокол КХА: /kha', () => {
 			sheet.getCell(r, 1).value = 'M' + r;
 			for (let c = 2; c <= 200; c++) sheet.getCell(r, c).value = text;
 		}
+		// 100 тысяч ячеек весят в zip меньше мегабайта, но лист после распаковки больше 2 МБ — до ExcelJS не доходит
 		const huge = await upload(Buffer.from(await workbook.xlsx.writeBuffer()), 'huge.xlsx');
 		assert.equal(huge.status, 400);
-		assert.match(huge.body.message, /слишком много данных/);
+		assert.match(huge.body.message, /слишком большой после распаковки/);
+
 	});
 
 	test('удаление черновика и «Вернуть»; последнюю загрузку удалить нельзя', async () => {

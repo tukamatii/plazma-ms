@@ -91,7 +91,21 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const own = await s.json('PUT', '/api/settings', { body: {}, headers: { Origin: s.base } });
 		assert.equal(own.status, 200);
 		assert.equal((await s.json('GET', '/api/nope')).status, 404);
+		// битый %-код в адресе — ошибка запроса, а не сервера
+		const bad = await s.json('GET', '/api/uploads/%E0%A4%A/samples');
+		assert.deepEqual([bad.status, bad.body.message], [400, 'Неверный запрос']);
 	});
+
+	test('CSP: скрипты только свои, без встроенных; у PDF её нет — она ломает просмотрщик браузера', async () => {
+		for (const [url, opts] of [['/', { root: true, auth: false }], ['/login', { auth: false }], ['/', {}]]) {
+			const res = await s.request('GET', url, opts);
+			assert.match(res.headers.get('content-security-policy'), /script-src 'self' 'unsafe-eval';.*frame-ancestors 'none'/, url);
+			assert.doesNotMatch(await res.text(), /<script>/, url);
+		}
+		const pdf = await s.request('GET', '/api/uploads/1/samples/7/pdf');
+		assert.equal(pdf.headers.get('content-security-policy'), null);
+	});
+
 
 	test('настройки: частичное сохранение, конфликт, неверный формат', async () => {
 		const { body: settings } = await s.json('GET', '/api/settings');

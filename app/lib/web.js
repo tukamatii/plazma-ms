@@ -22,7 +22,7 @@ const sendFile = (res, buffer, { type, disposition, name, fallback }) => res.typ
 	.set('Content-Disposition', `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`)
 	.send(buffer);
 
-// PDF собираются по одному на весь сайт: два анализа вместе тоже не должны превысить лимит памяти.
+// PDF и чтение Excel идут по одному на весь сайт: два анализа вместе тоже не должны превысить лимит памяти.
 // Больше трёх в очереди — «занято»; выгрузка всех проб — одна задача, и одновременно идёт только одна
 let pdfChain = Promise.resolve(), pdfWaiting = 0, batchRunning = false;
 const busy = () => Object.assign(new Error('busy'), { busy: true });
@@ -40,10 +40,12 @@ const serialBatch = (fn) => {
 };
 
 // xlsx — это zip. Размеры из оглавления архива проверяются сразу, но им нельзя верить: их можно подделать.
-// Поэтому каждая запись ещё и распаковывается потоком со счётчиком, до ExcelJS, который распаковал бы её целиком
+// Поэтому каждая запись ещё и распаковывается потоком со счётчиком, до ExcelJS, который распаковал бы её целиком.
+// Файл лаборатории после распаковки — около 1 МБ, лист — 0,8 МБ, это ~14 МБ кучи в ExcelJS. Лист в 2 МБ
+// займёт ~40 МБ: две книги в кэше моря и третья в разборе ещё помещаются в кучу 192 МБ
 const MAX_XLSX_BYTES = 5 * 1024 * 1024;
-const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
-const MAX_ENTRY_BYTES = 30 * 1024 * 1024;
+const MAX_UNZIPPED_BYTES = 4 * 1024 * 1024;
+const MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 const inflatedSize = (entry, limit) => new Promise((resolve, reject) => {
 	let size = 0;
 	const stream = entry.nodeStream('nodebuffer');
@@ -78,19 +80,30 @@ const checkZipSizes = async (buffer) => {
 	return true;
 };
 
-class UploadError extends Error {}
-// Тело запроса → книга Excel; неподходящий файл — UploadError с текстом для специалиста
-const readXlsx = async (body) => {
-	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') throw new UploadError('Нужен файл Excel в формате .xlsx');
-	const workbook = new ExcelJS.Workbook();
-	try {
-		if (!(await checkZipSizes(body))) throw new UploadError('Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
-		await workbook.xlsx.load(body);
-	} catch (e) {
-		if (e instanceof UploadError) throw e;
-		throw new UploadError('Не получилось прочитать файл. Сохраните его в Excel как .xlsx и загрузите снова');
+class UploadError extends Error {
+	constructor(message, status = 400) {
+		super(message);
+		this.status = status;
 	}
-	return workbook;
+}
+// Тело запроса → use(книга Excel) в общей очереди: так разбор не идёт параллельно с PDF и другими файлами, а книга
+// не живёт дольше разбора. Неподходящий файл — UploadError с текстом для специалиста
+const readXlsx = (body, use = (workbook) => workbook) => {
+	if (!Buffer.isBuffer(body) || body.subarray(0, 2).toString() !== 'PK') return Promise.reject(new UploadError('Нужен файл Excel в формате .xlsx'));
+	return serialPdf(async () => {
+		const workbook = new ExcelJS.Workbook();
+		let fits;
+		try {
+			fits = await checkZipSizes(body);
+			if (fits) await workbook.xlsx.load(body);
+		} catch (e) {
+			throw new UploadError('Не получилось прочитать файл. Сохраните его в Excel как .xlsx и загрузите снова');
+		}
+		if (!fits) throw new UploadError('Файл слишком большой после распаковки. Удалите из книги картинки и лишние листы');
+		return use(workbook);
+	}).catch((e) => {
+		throw e.busy ? new UploadError('Сейчас сервер читает другие файлы. Попробуйте через минуту', 503) : e;
+	});
 };
 const xlsxBody = () => express.raw({ type: XLSX_TYPE, limit: MAX_XLSX_BYTES });
 const uploadName = (req) => {
@@ -166,7 +179,10 @@ const finish = (router) => {
 	router.use((err, req, res, next) => {
 		if (err.type === 'entity.too.large') return fail(res, 413, req.path === '/api/uploads' ? 'Файл больше 5 МБ' : 'Слишком большой запрос');
 		if (err.type === 'entity.parse.failed') return fail(res, 400, 'Неверный JSON');
+		// битый %-код в адресе, неизвестная кодировка тела — ошибка запроса, а не сервера
+		if (err.status >= 400 && err.status < 500) return fail(res, err.status, 'Неверный запрос');
 		console.error(err);
+
 		if (PDF_PATH.test(req.path)) return failText(res, 500, 'Ошибка на сервере, PDF не собран. Закройте окно и попробуйте ещё раз');
 		fail(res, 500, 'Ошибка на сервере, попробуйте ещё раз');
 	});

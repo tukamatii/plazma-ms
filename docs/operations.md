@@ -12,13 +12,19 @@
 | `ACME_EMAIL` | почта для уведомлений Let's Encrypt |
 | `APP_USER`, `APP_PASSWORD` | логин и пароль для входа на страницу |
 | `SESSION_SECRET` | ключ подписи cookie, `openssl rand -hex 32`; смена завершает все сессии |
-| `HISTORY_KEEP_DAYS`, `HISTORY_KEEP_MB` | срок и объём истории загрузок, по умолчанию 365 и 50 |
+| `HISTORY_KEEP_DAYS`, `HISTORY_KEEP_MB` | срок и объём истории загрузок и, отдельно, протоколов КХА, по умолчанию 365 и 50 |
 
 Подтверждения (удаление, перенумерация, повтор номеров, замена порогов, выход и переход к другому анализу с
 несохранёнными правками, закрытие протокола КХА) — окном страницы в цветах сайта, а не системным окном браузера;
 Escape и щелчок мимо — «Отмена». «Вернуть» в уведомлении — ещё и Ctrl+Z. Логотип и «ПЛАЗМА-МС» ведут на стартовую,
 переключатель анализов — кнопка с названием анализа. На стартовой видно, вошёл ли специалист, есть «Выйти», в подвале
 — версия, коммит и значок тестов GitHub (версию и коммит пишет `deploy.sh` в `app/build.json`).
+
+Защита страниц: CSP ставит само приложение (скрипты только свои, без встроенных; `'unsafe-eval'` нужен Vue,
+шаблоны компилируются в браузере; у PDF и ZIP её нет — ломает просмотрщик), HSTS и запрет фреймов — Traefik.
+Excel читается по одному вместе со сборкой PDF; после распаковки лист — до 2 МБ, файл — до 4 МБ (у лаборатории
+около 0,8 и 1 МБ): больше куча контейнера не выдержит.
+
 
 Правки сохраняются сами. Закончилась сессия — после входа в другой вкладке правки досохраняются
 при возврате на страницу. Конфликт с другой вкладкой останавливает только разошедшуюся часть
@@ -40,14 +46,17 @@ Escape и щелчок мимо — «Отмена». «Вернуть» в ув
 
 ```bash
 sudo install -d -o user -g user /opt/plazma
-sudo install -d -o 1000 -g 1000 /opt/plazma/data
+sudo install -d -m 700 -o 1000 -g 1000 /opt/plazma/data
 # Traefik работает под nobody (65534): ему нужны сертификаты и логи
 sudo install -d -m 700 -o 65534 -g 65534 /opt/plazma/traefik/acme
 sudo install -d -o 65534 -g 65534 /opt/plazma/traefik/logs
 # перенос данных со старой установки
 sudo cp /root/server/{dia.json,rep.json,upload.xlsx} /opt/plazma/data/
 sudo chown 1000:1000 /opt/plazma/data/*
+sudo chmod 600 /opt/plazma/data/*
 ```
+
+`data/` закрыта от других пользователей сервера (700): там база с данными клиентов и реквизиты лаборатории.
 
 Дальше с рабочей машины (нужен `Host plazma` в `~/.ssh/config` и `.env`):
 
@@ -73,7 +82,7 @@ https://plazma-dev.tukamat.ru — копия приложения рядом с 
 
 ```bash
 sudo install -d -o user -g user /opt/plazma-dev
-sudo install -d -o 1000 -g 1000 /opt/plazma-dev/data
+sudo install -d -m 700 -o 1000 -g 1000 /opt/plazma-dev/data
 ```
 
 С рабочей машины, из ветки `dev` (dev-стенд выкладывается только из неё):
@@ -99,15 +108,20 @@ A-записи `DOMAIN` и `www.DOMAIN` должны указывать на с�
 | `iptables/plazma-firewall.service` | `/etc/systemd/system/` | грузит правила через `iptables-restore -n` до Docker |
 | `fail2ban/jail.d/plazma.local`, `filter.d/traefik-auth.conf` | `/etc/fail2ban/` | sshd, перебор пароля входа (POST /sea/api/login и /api/login → 401, с параметрами в адресе тоже), recidive |
 | `fail2ban/fail2ban.service.d/docker.conf` | `/etc/systemd/system/fail2ban.service.d/` | fail2ban стартует после Docker |
-| `ssh/00-hardening.conf` | `/etc/ssh/sshd_config.d/` | вход только по ключу пользователем `user`, без root и проброса портов |
+| `ssh/00-hardening.conf` | `/etc/ssh/sshd_config.d/` | вход только по ключу пользователем `user`, без root, проброса портов и сокетов |
 | `docker/daemon.json` | `/etc/docker/` | `live-restore`, без userland-proxy, `no-new-privileges` |
 | `monitoring/plazma-autoheal.*` | `/usr/local/sbin/plazma-autoheal`, `/etc/systemd/system/` | раз в минуту перезапускает контейнер со статусом unhealthy |
-| `zabbix/timeweb.conf` | `/etc/zabbix/zabbix_agentd.d/` | настройки агента для мониторинга Timeweb (агент из repo.zabbix.com) |
+| `zabbix/timeweb.conf` | `/etc/zabbix/zabbix_agentd.d/` | настройки агента для мониторинга Timeweb (агент из repo.zabbix.com); команды и чтение файлов запрещены |
 | `backup/plazma-backup.sh`, `.cron` | `/usr/local/sbin/plazma-backup`, `/etc/cron.d/plazma-backup` | ежедневный архив `data/` в `/root/backup`, 60 дней; база — целостным снимком `snapshot.db` из контейнера (восстанавливать как `plazma.db`) |
 | `logrotate/plazma-traefik` | `/etc/logrotate.d/` | ротация access-лога Traefik |
-| `sysctl/60-plazma-net.conf`, `journald/size.conf`, `apt/51plazma-unattended-upgrades` | `/etc/sysctl.d/`, `/etc/systemd/journald.conf.d/`, `/etc/apt/apt.conf.d/` | без ICMP-редиректов, журнал до 500 МБ, автообновления Docker |
+| `sysctl/60-plazma-net.conf`, `journald/size.conf`, `apt/51plazma-unattended-upgrades` | `/etc/sysctl.d/`, `/etc/systemd/journald.conf.d/`, `/etc/apt/apt.conf.d/` | без ICMP-редиректов, журнал до 500 МБ, автообновления Docker; после нового ядра — перезагрузка в 04:30 |
 
-Правила iptables трогают только цепочку INPUT: FORWARD и NAT принадлежат
+`user` состоит в группе `docker`, чтобы `deploy.sh` работал без пароля sudo. Цена — владелец SSH-ключа фактически
+root (через `docker run -v /:/host`), поэтому ключи держатся под паролем, а ключ потерянной машины сразу убирается из
+`authorized_keys`.
+
+Правила iptables трогают только цепочку INPUT
+: FORWARD и NAT принадлежат
 Docker. Не делайте `iptables -F`, `iptables-restore` без `-n` и
 `netfilter-persistent save/reload` — это сотрёт цепочки Docker и fail2ban.
 Перечитать правила: `systemctl restart plazma-firewall`. Если цепочки всё же
