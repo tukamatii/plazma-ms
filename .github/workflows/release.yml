@@ -1,0 +1,81 @@
+---
+name: "Образ в GHCR"
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза, например v2.3.1"
+        required: true
+        type: "string"
+
+permissions:
+  contents: "read"
+  packages: "write"
+
+concurrency:
+  group: "release-${{ inputs.tag || github.ref_name }}"
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: "Тесты, сборка и публикация"
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 20
+    env:
+      TAG: "${{ inputs.tag || github.ref_name }}"
+      IMAGE: "ghcr.io/tukamatii/plazma-ms"
+    steps:
+      - name: "Тег — это версия"
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Тег $TAG не похож на vX.Y.Z" >&2
+            exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: "Код по тегу"
+        uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+        with:
+          ref: "refs/tags/${{ env.TAG }}"
+      - name: "Версия в docker-compose.yml совпадает с тегом"
+        run: |
+          if ! grep -E '^ +image: ".*plazma' docker-compose.yml | grep -Fq -e ":$VERSION\"" -e ":-$VERSION}\""; then
+            echo "В docker-compose.yml другая версия, чем в теге $TAG" >&2
+            exit 1
+          fi
+      - name: "Node.js как в образе"
+        uses: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+        with:
+          node-version: "24.22.3"
+          cache: "npm"
+          cache-dependency-path: "app/package-lock.json"
+      - name: "Тесты"
+        working-directory: "app"
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: "Сборка"
+        run: |
+          printf '{"version":"%s","commit":"%s","built":"%s","branch":"main"}\n' \
+            "$VERSION" "$(git rev-parse --short HEAD)" "$(TZ=Europe/Moscow date +%d.%m.%Y)" > app/build.json
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/tukamatii/plazma-ms" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --tag "$IMAGE:$VERSION" .
+      - name: "Публикация"
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          ACTOR: "${{ github.actor }}"
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION уже опубликован: версии не перезаписываются" >&2
+            exit 1
+          fi
+          docker push "$IMAGE:$VERSION"
+          docker logout ghcr.io

@@ -72,8 +72,7 @@ services:
       start_period: "10s"
 
   plazma:
-    build: "."
-    image: "plazma:2.4.0-rc.2"
+    image: "ghcr.io/tukamatii/plazma-ms:${PLAZMA_VERSION:-2.4.0-rc.3}"
     container_name: "plazma"
     hostname: "plazma"
     restart: "always"

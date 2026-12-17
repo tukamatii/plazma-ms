@@ -35,6 +35,17 @@ test('deploy.sh не отправляет на сервер локальные �
 	}
 });
 
+test('прод берёт образ из GHCR с конкретной версией по умолчанию, её читают deploy.sh и CI', () => {
+	const compose = fs.readFileSync(path.join(repo, 'docker-compose.yml'), 'utf8');
+	const service = compose.slice(compose.indexOf('\n  plazma:'));
+	assert.match(service, /^ {4}image: "ghcr\.io\/tukamatii\/plazma-ms:\$\{PLAZMA_VERSION:-\d+\.\d+\.\d+(-rc\.\d+)?\}"$/m);
+	assert.doesNotMatch(service.split('\n  plazma-')[0], /^ {4}build:/m);
+	const script = fs.readFileSync(path.join(repo, 'deploy.sh'), 'utf8');
+	assert.ok(script.includes('ghcr.io\\/tukamatii\\/plazma-ms:${PLAZMA_VERSION:-'));
+	const release = fs.readFileSync(path.join(repo, '.github', 'workflows', 'release.yml'), 'utf8');
+	assert.ok(release.includes('IMAGE: "ghcr.io/tukamatii/plazma-ms"'));
+});
+
 test('секреты и данные не попадают в git и в образ', () => {
 	const gitignore = fs.readFileSync(path.join(repo, '.gitignore'), 'utf8').split('\n');
 	for (const entry of ['.env', '.env.dev', 'data/']) assert.ok(gitignore.includes(entry), entry);

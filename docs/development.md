@@ -40,15 +40,16 @@
 | `.specify/`, `specs/`, `.claude/skills/` | spec-kit: конституция, спецификации фич, команды `/speckit-*` |
 | `docs/` | документация: морская вода, протокол КХА, эксплуатация, разработка; `docs/img` — скриншоты для README на обезличенных данных |
 | `.github/workflows/tests.yml` | CI: `npm test` и сборка образа на каждый push и pull request |
+| `.github/workflows/release.yml` | по тегу `vX.Y.Z`: тесты, сборка и публикация образа в GHCR |
 | `LICENSE` | GNU AGPL-3.0 |
 
 ## Тесты
 
 GitHub Actions (`.github/workflows/tests.yml`) на каждый push в любую ветку и на pull request гоняет
 `npm test` на Node.js той же версии, что в образе, и отдельно проверяет, что Docker-образ собирается.
-Выкладки в CI нет: на сервер по-прежнему выкладывает `deploy.sh`. Значки вверху README — статус
-последнего прогона в `dev` и `main`; репозиторий закрытый, поэтому значки видны только тем, у кого
-есть доступ.
+По тегу `vX.Y.Z` отдельный workflow `release.yml` собирает и публикует образ прода в GHCR (см.
+«Релиз и откат» в [эксплуатации](operations.md)); выкладывает на сервер по-прежнему `deploy.sh`.
+Значки вверху README — статус последнего прогона в `dev` и `main`.
 
 ```bash
 cd app && npm ci && npm test

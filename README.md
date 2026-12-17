@@ -45,7 +45,8 @@
 - **Страница** — Vue 3 без сборки, один HTML и один JS на анализ. Шаблон компилирует сервер при старте
   (`lib/template.js`), в браузер уходит Vue без компилятора, поэтому CSP строгая: без `unsafe-eval` и `unsafe-inline`.
 - **Выкладка** — Docker Compose за Traefik с сертификатом Let's Encrypt; контейнер read-only, без root,
-  лимит 320 МБ. CI на GitHub Actions только проверяет: тесты и сборку образа.
+  лимит 320 МБ. CI на GitHub Actions гоняет тесты на каждый push, а по тегу `vX.Y.Z` собирает образ
+  `ghcr.io/tukamatii/plazma-ms:X.Y.Z`; прод берёт готовый образ, откат — `./deploy.sh rollback 2.3.1`.
 
 ## Быстрый старт
 
@@ -56,7 +57,7 @@ DATA_DIR=$(mktemp -d) APP_USER=lab APP_PASSWORD=test \
 # http://localhost:3001/ — стартовая, /sea/ и /kha/ — анализы, вход lab / test
 ```
 
-Тесты — `cd app && npm test` (`node:test`, около 40 с). Выкладка на сервер — `./deploy.sh`, сначала dev-стенд.
+Тесты — `cd app && npm test` (`node:test`, около 40 с). Выкладка на сервер — `./deploy.sh`, сначала dev-стенд, на прод — после тега и сборки образа в CI.
 
 ## Документация
 
