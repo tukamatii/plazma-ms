@@ -18,6 +18,7 @@ const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e
 test('shell-скрипты синтаксически корректны', () => {
 	execFileSync('bash', ['-n', path.join(repo, 'deploy.sh')]);
 	execFileSync('sh', ['-n', path.join(repo, 'host', 'backup', 'plazma-backup.sh')]);
+	execFileSync('sh', ['-n', path.join(repo, 'host', 'backup', 'plazma-restore-check.sh')]);
 	execFileSync('bash', ['-n', path.join(repo, 'host', 'monitoring', 'plazma-autoheal.sh')]);
 });
 

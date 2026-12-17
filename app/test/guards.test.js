@@ -252,6 +252,31 @@ describe('защита: источник запроса, cookie, лимиты', 
 		}
 		assert.equal((await s.request('GET', '/healthz', { root: true })).status, 200);
 	});
+
+	test('/healthz/backup — 503 без свежего бэкапа и проверки восстановления, иначе ok', async () => {
+		const s = server();
+		const write = (kind, value) => fs.writeFileSync(path.join(s.dataDir, kind + '-ok'), value + '\n');
+		const check = async () => {
+			const res = await s.request('GET', '/healthz/backup', { root: true });
+			return [res.status, await res.text()];
+		};
+		const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+		try {
+			assert.deepEqual(await check(), [503, 'stale: backup, restore']);
+			write('backup', ago(1));
+			write('restore', ago(24 * 10));
+			assert.deepEqual(await check(), [200, 'ok']);
+			write('backup', ago(27));
+			assert.deepEqual(await check(), [503, 'stale: backup']);
+			write('backup', ago(1));
+			write('restore', ago(24 * 36));
+			assert.deepEqual(await check(), [503, 'stale: restore']);
+			write('restore', 'вчера');
+			assert.deepEqual(await check(), [503, 'stale: restore']);
+		} finally {
+			for (const kind of ['backup', 'restore']) fs.rmSync(path.join(s.dataDir, kind + '-ok'), { force: true });
+		}
+	});
 });
 
 describe('боевой режим: адрес сайта и cookie', () => {

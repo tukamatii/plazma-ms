@@ -113,7 +113,9 @@ A-записи `DOMAIN` и `www.DOMAIN` должны указывать на с�
 | `docker/daemon.json` | `/etc/docker/` | `live-restore`, без userland-proxy, `no-new-privileges` |
 | `monitoring/plazma-autoheal.*` | `/usr/local/sbin/plazma-autoheal`, `/etc/systemd/system/` | раз в минуту перезапускает контейнер со статусом unhealthy |
 | `zabbix/timeweb.conf` | `/etc/zabbix/zabbix_agentd.d/` | настройки агента для мониторинга Timeweb (агент из repo.zabbix.com); команды и чтение файлов запрещены |
-| `backup/plazma-backup.sh`, `.cron` | `/usr/local/sbin/plazma-backup`, `/etc/cron.d/plazma-backup` | ежедневный архив `data/` в `/root/backup`, 60 дней; база — целостным снимком `snapshot.db` из контейнера (восстанавливать как `plazma.db`) |
+| `backup/plazma-backup.sh`, `.cron` | `/usr/local/sbin/plazma-backup`, `/etc/cron.d/plazma-backup` | ночью: архив `data/` в `/root/backup` (60 дней) и restic-снимок в S3; база — целостным снимком `snapshot.db` из контейнера (восстанавливать как `plazma.db`); по воскресеньям `restic check` 10 % данных |
+| `backup/plazma-restore-check.sh` | `/usr/local/sbin/plazma-restore-check` | 1-го числа: восстанавливает последний снимок из S3 во временную папку и проверяет базу образом приложения |
+| `backup/restic.env.example` | `/etc/plazma/restic.env` (root, 600) | адрес репозитория restic, его пароль и ключи S3 |
 | `logrotate/plazma-traefik` | `/etc/logrotate.d/` | ротация access-лога Traefik |
 | `sysctl/60-plazma-net.conf`, `journald/size.conf`, `apt/51plazma-unattended-upgrades` | `/etc/sysctl.d/`, `/etc/systemd/journald.conf.d/`, `/etc/apt/apt.conf.d/` | без ICMP-редиректов, журнал до 500 МБ, автообновления Docker; после нового ядра — перезагрузка в 04:30 |
 
@@ -137,3 +139,7 @@ Docker. Не делайте `iptables -F`, `iptables-restore` без `-n` и
 - Снаружи сайт проверяет HetrixTools по `https://plazma.tukamat.ru/healthz`
   с уведомлением в Telegram; сервер и графики — мониторинг Timeweb через
   zabbix-агент. Бэкапы диска делает Timeweb.
+- `GET /healthz/backup` отвечает 503 `stale: backup`, если последний удачный
+  бэкап старше 26 часов, и `stale: restore`, если проверка восстановления
+  старше 35 дней. Отметки пишут скрипты бэкапа в `data/backup-ok` и
+  `data/restore-ok`. Его тоже опрашивает внешний монитор.

@@ -1,2 +1,4 @@
 # /etc/cron.d/plazma-backup
-0 0 * * * root /usr/local/sbin/plazma-backup /opt/plazma/data /root/backup
+0 0 * * * root /usr/local/sbin/plazma-backup /opt/plazma/data /root/backup 2>&1 | logger -t plazma-backup
+30 3 * * 0 root sh -c 'set -a; . /etc/plazma/restic.env; set +a; restic check --read-data-subset 10\%' 2>&1 | logger -t plazma-restic-check
+0 5 1 * * root /usr/local/sbin/plazma-restore-check /opt/plazma/data 2>&1 | logger -t plazma-restore-check

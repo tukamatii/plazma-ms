@@ -121,6 +121,25 @@ app.get('/healthz', (req, res) => {
 	}
 });
 
+// Свежесть бэкапа для внешнего монитора. Файлы пишет host/backup (root на хосте): в data/backup-ok — время
+// последнего удачного бэкапа в S3, в data/restore-ok — последней удачной проверки восстановления. 503 — бэкапу
+// больше 26 часов или проверке больше 35 дней; монитор присылает уведомление
+const BACKUP_MAX_AGE = { backup: 26 * 3600e3, restore: 35 * 24 * 3600e3 };
+app.get('/healthz/backup', (req, res) => {
+	const stale = Object.keys(BACKUP_MAX_AGE).filter((kind) => {
+		let at = NaN;
+		try {
+			at = Date.parse(fs.readFileSync(path.join(dataDir, kind + '-ok'), 'utf8').trim());
+		} catch (e) {
+			// нет файла — бэкап или проверку считаем несвежими
+		}
+		return !(Date.now() - at <= BACKUP_MAX_AGE[kind]);
+	});
+	res.set('Cache-Control', 'no-store').type('text/plain');
+	if (stale.length) res.status(503).send('stale: ' + stale.join(', '));
+	else res.send('ok');
+});
+
 // Морская вода живёт под /sea/, рядом другие анализы: у каждого свой роутер с теми же строгими путями,
 // на корне — стартовая страница и переадресации
 const BASE = '/sea';
