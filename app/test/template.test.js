@@ -1,5 +1,5 @@
 // Страница без сборки: ошибку в шаблоне или опечатку в имени иначе увидит только браузер.
-// Компилируем шаблон тем же Vue, что отдаёт сервер, и сверяем имена в шаблоне с компонентом.
+// Компилируем шаблон тем же lib/template.js, что и сервер при старте, и сверяем имена в шаблоне с компонентом.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,38 +12,22 @@ const html = fs.readFileSync(path.join(root, 'views', 'index.html'), 'utf8');
 const appJs = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const template = html.slice(html.indexOf('>', html.indexOf('<div id="app"')) + 1, html.lastIndexOf('</div>'));
 
-// Минимальный document: компилятор браузерной сборки декодирует сущности через innerHTML
-const fakeDocument = {
-	createElement: () => ({
-		textContent: '',
-		children: [],
-		set innerHTML(v) {
-			const attr = /^<div foo="([\s\S]*)">$/.exec(v);
-			if (attr) {
-				const value = attr[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-				this.children = [{ getAttribute: () => value }];
-			} else this.textContent = v;
-		},
-	}),
-};
-
-const loadVue = () => {
-	const ctx = { console, document: fakeDocument, window: {} };
-	vm.createContext(ctx);
-	vm.runInContext(fs.readFileSync(path.join(root, 'public', 'vue-3.5.13.global.prod.js'), 'utf8'), ctx);
-	return ctx.Vue;
-};
+const { compilePage } = require('../lib/template');
 
 const componentOptions = () => {
 	let options;
 	const Vue = { createApp: (o) => ((options = o), { mount() {} }), nextTick: (fn) => Promise.resolve().then(fn) };
-	vm.runInNewContext(appJs, { Vue, console, location: { hash: '', search: '' }, URLSearchParams, Blob: class {}, setTimeout, clearTimeout });
+	vm.runInNewContext(appJs, { Vue, console, window: {}, location: { hash: '', search: '' }, URLSearchParams, Blob: class {}, setTimeout, clearTimeout });
 	return options;
 };
 
 test('шаблон компилируется без ошибок и предупреждений', () => {
 	const problems = [];
-	loadVue().compile(template, { onError: (e) => problems.push(e.message), onWarn: (e) => problems.push(e.message) });
+	try {
+		compilePage(html);
+	} catch (e) {
+		problems.push(e.message);
+	}
 	assert.deepEqual(problems, []);
 });
 
@@ -91,4 +75,17 @@ test('ref и id, на которые ссылается app.js, есть в ша
 	for (const prefix of ['handle-', 'col-']) assert.ok(template.includes(`'${prefix}' + item._id`), prefix);
 	for (const prefix of ['del-', 'restore-', 'card-', 'comment-', 'compare-upload-', 'values-', 'open-', 'outside-', 'card-body-']) assert.ok(template.includes(`'${prefix}' + s.row`), prefix);
 	assert.match(template, /id="toggle-deleted"/);
+});
+
+test('compilePage: разметка нормализуется как в браузере, страница остаётся без шаблона', () => {
+	const page = '<!doctype html><html><body><div id="app" v-cloak><table><tr v-for="r in rows"><td>{{ r }}</td></tr></table>'
+		+ '<p>A &amp; B</p></div><script src="x.js"></script></body></html>';
+	const out = compilePage(page);
+	// браузер вставляет <tbody> между <table> и <tr>: без этого селекторы и раскладка разошлись бы
+	assert.match(out.template, /<table><tbody><tr v-for="r in rows">/);
+	assert.equal(out.page, '<!doctype html><html><body><div id="app" v-cloak></div><script src="x.js"></script></body></html>');
+	assert.match(out.render, /^window\.PLAZMA_RENDER = \(function \(\) \{/);
+	assert.doesNotMatch(out.render, /new Function|eval\(/);
+	assert.throws(() => compilePage('<div id="app"><p v-if=">"></p></div>'), /не компилируется/);
+	assert.throws(() => compilePage('<main></main>'), /нет <div id="app">/);
 });

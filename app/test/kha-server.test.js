@@ -54,7 +54,9 @@ describe('протокол КХА: /kha', () => {
 		const res = await raw('POST', '/api/login', { body: { user: USER, password: PASSWORD }, auth: false });
 		assert.equal(res.status, 204);
 		await s.login();
-		const html = await (await raw('GET', '/')).text();
+		// переключатель — в шаблоне, а шаблон уходит в браузер готовой функцией render (lib/template.js)
+		// статичная часть шаблона лежит в render.js строкой HTML с экранированными кавычками
+		const html = (await (await raw('GET', '/assets/render.js')).text()).replaceAll('\\"', '"');
 		assert.match(html, /<summary aria-label="Анализ: Протокол КХА\. Сменить">Протокол КХА<\/summary>/);
 		assert.match(html, /<a href="\/sea\/">Морская вода<\/a>/);
 		const start = await (await s.request('GET', '/', { root: true })).text();

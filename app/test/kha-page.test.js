@@ -1,4 +1,4 @@
-// Страница протокола КХА без браузера: шаблон компилируется тем же Vue, имена шаблона есть в kha.js,
+// Страница протокола КХА без браузера: шаблон компилируется тем же компилятором, что на сервере (lib/template.js), имена шаблона есть в kha.js,
 // методы правки ячеек и проверок работают на настоящем kha-shared.js.
 
 const test = require('node:test');
@@ -13,30 +13,13 @@ const html = fs.readFileSync(path.join(root, 'views', 'kha.html'), 'utf8');
 const src = fs.readFileSync(path.join(root, 'public', 'kha.js'), 'utf8');
 const template = html.slice(html.indexOf('>', html.indexOf('<div id="app"')) + 1, html.lastIndexOf('</div>'));
 
-// Минимальный document: компилятор браузерной сборки декодирует сущности через innerHTML
-const fakeDocument = {
-	createElement: () => ({
-		textContent: '',
-		children: [],
-		set innerHTML(v) {
-			const attr = /^<div foo="([\s\S]*)">$/.exec(v);
-			if (attr) this.children = [{ getAttribute: () => attr[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&') }];
-			else this.textContent = v;
-		},
-	}),
-};
-const loadVue = () => {
-	const ctx = { console, document: fakeDocument, window: {} };
-	vm.createContext(ctx);
-	vm.runInContext(fs.readFileSync(path.join(root, 'public', 'vue-3.5.13.global.prod.js'), 'utf8'), ctx);
-	return ctx.Vue;
-};
+const { compilePage } = require('../lib/template');
 // fetch — подмена: (method, url, body) → { status, json }
 const componentOptions = (fetch = async () => ({ status: 200, ok: true, json: async () => ({}) })) => {
 	let options;
 	const Vue = { createApp: (o) => ((options = o), { mount() {} }), nextTick: (fn) => Promise.resolve().then(fn) };
 	vm.runInNewContext(src, {
-		Vue, khaShared, console, location: { hash: '', search: '', pathname: '/kha/' }, URLSearchParams, Blob: class {}, setTimeout, clearTimeout, Intl,
+		Vue, khaShared, console, window: {}, location: { hash: '', search: '', pathname: '/kha/' }, URLSearchParams, Blob: class {}, setTimeout, clearTimeout, Intl,
 		AbortController, fetch, history: { replaceState() {} }, document: { getElementById: () => null },
 	});
 	return options;
@@ -62,7 +45,11 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test('шаблон КХА компилируется без ошибок и предупреждений', () => {
 	const problems = [];
-	loadVue().compile(template, { onError: (e) => problems.push(e.message), onWarn: (e) => problems.push(e.message) });
+	try {
+		compilePage(html);
+	} catch (e) {
+		problems.push(e.message);
+	}
 	assert.deepEqual(problems, []);
 });
 

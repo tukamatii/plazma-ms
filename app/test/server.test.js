@@ -69,7 +69,10 @@ describe('сервер: вход, защита, настройки, пробы, 
 		const page = await s.request('GET', '/');
 		assert.equal(page.status, 200);
 		// переключатель анализов в шапке: текущий, список из lib/apps.js и стартовая страница
-		const html = await page.text();
+		// разметка шаблона уходит в браузер готовой функцией render (lib/template.js)
+		assert.match(await page.text(), /<div id="app" v-cloak><\/div>/);
+		// статичная часть шаблона лежит в render.js строкой HTML с экранированными кавычками
+		const html = (await (await s.request('GET', '/assets/render.js')).text()).replaceAll('\\"', '"');
 		assert.match(html, /<summary aria-label="Анализ: Морская вода\. Сменить">Морская вода<\/summary>/);
 		assert.match(html, /<a href="\/sea\/" aria-current="page">Морская вода<\/a>/);
 		assert.match(html, /<a href="\/">Все анализы<\/a>/);
@@ -96,12 +99,23 @@ describe('сервер: вход, защита, настройки, пробы, 
 		assert.deepEqual([bad.status, bad.body.message], [400, 'Неверный запрос']);
 	});
 
-	test('CSP: скрипты только свои, без встроенных; у PDF её нет — она ломает просмотрщик браузера', async () => {
+	test('CSP: скрипты и стили только свои, без unsafe-*; у PDF её нет — она ломает просмотрщик браузера', async () => {
 		for (const [url, opts] of [['/', { root: true, auth: false }], ['/login', { auth: false }], ['/', {}]]) {
 			const res = await s.request('GET', url, opts);
-			assert.match(res.headers.get('content-security-policy'), /script-src 'self' 'unsafe-eval';.*frame-ancestors 'none'/, url);
-			assert.doesNotMatch(await res.text(), /<script>/, url);
+			const csp = res.headers.get('content-security-policy');
+			assert.match(csp, /script-src 'self'; style-src 'self';.*frame-ancestors 'none'/, url);
+			assert.doesNotMatch(csp, /unsafe-/, url);
+			const html = await res.text();
+			assert.doesNotMatch(html, /<script>|<style|\sstyle=/, url);
 		}
+		// страница анализа: #app пустой, функцию render отдаёт сервер, Vue — без компилятора
+		const page = await (await s.request('GET', '/')).text();
+		assert.match(page, /<div id="app" v-cloak><\/div>/);
+		assert.match(page, /vue-3\.5\.13\.runtime\.global\.prod\.js/);
+		const render = await s.request('GET', '/assets/render.js');
+		assert.equal(render.status, 200);
+		assert.match(render.headers.get('content-type'), /javascript/);
+		assert.match(await render.text(), /^window\.PLAZMA_RENDER = \(function \(\) \{[\s\S]*function render\(_ctx, _cache\)/);
 		const pdf = await s.request('GET', '/api/uploads/1/samples/7/pdf');
 		assert.equal(pdf.headers.get('content-security-policy'), null);
 	});

@@ -95,10 +95,11 @@ app.set('trust proxy', false);
 app.set('case sensitive routing', true);
 app.set('strict routing', true);
 
-// CSP: скрипты и запросы только к своему сайту, картинка — ещё значок тестов с GitHub. 'unsafe-eval' нужен Vue:
-// шаблоны страниц компилируются в браузере. PDF и ZIP без CSP: встроенный просмотрщик PDF в браузере она ломает
+// CSP: скрипты, стили и запросы только к своему сайту, картинка — ещё значок тестов с GitHub. Шаблоны Vue
+// компилирует сервер (lib/template.js), поэтому 'unsafe-eval' не нужен. PDF и ZIP без CSP: встроенный
+// просмотрщик PDF в браузере она ломает
 const CSP = [
-	"default-src 'self'", "script-src 'self' 'unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: https://github.com",
+	"default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: https://github.com",
 	"object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 app.use((req, res, next) => {

@@ -103,6 +103,8 @@ const fileNameFrom = (res, fallback) => {
 };
 
 createApp({
+	// функция render приходит готовой из assets/render.js: шаблон компилирует сервер (lib/template.js)
+	render: window.PLAZMA_RENDER,
 	data: () => ({
 		loaded: false,
 		tab: tabFromHash(),

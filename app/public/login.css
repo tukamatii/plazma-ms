@@ -1,0 +1,10 @@
+body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding-block: 32px; }
+.login { width: 100%; max-width: 380px; display: grid; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { width: 40px; height: auto; }
+.brand h1 { font-size: var(--fs-xl); line-height: 1.2; }
+.brand p { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-s); }
+.panel { display: grid; gap: 16px; padding: 24px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+.error { margin: 0; color: var(--danger); font-size: var(--fs-s); }
+.btn-primary { width: 100%; min-height: 40px; }
+.all-apps { justify-self: center; font-size: var(--fs-s); }

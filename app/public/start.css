@@ -1,0 +1,16 @@
+body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding-block: 32px; }
+.start { width: 100%; max-width: 480px; display: grid; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { width: 40px; height: auto; }
+.brand h1 { font-size: var(--fs-xl); line-height: 1.2; }
+.brand p { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-s); }
+.app-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.app-link { display: grid; gap: 4px; padding: 20px 24px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; color: var(--ink); text-decoration: none; }
+.app-link:hover { border-color: var(--amber); box-shadow: inset 3px 0 var(--amber); }
+.app-link strong { font-size: var(--fs-l); font-weight: 600; }
+.app-link span { color: var(--ink-2); font-size: var(--fs-s); }
+.signed { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--fs-s); }
+.build { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-top: 16px; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: var(--fs-xs); }
+.build a { color: inherit; }
+.build-badge { display: inline-flex; align-items: center; gap: 10px; }
+.build-badge img { display: block; }

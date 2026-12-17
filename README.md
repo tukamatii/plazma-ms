@@ -42,7 +42,8 @@
 
 - **Сервер** — Node.js 24 и Express 5; Excel читает ExcelJS, PDF рисует PDFKit (Fira Sans для моря, Liberation
   Serif с метриками Times New Roman для КХА); данные — во встроенном `node:sqlite`.
-- **Страница** — Vue 3 без сборки, один HTML и один JS на анализ.
+- **Страница** — Vue 3 без сборки, один HTML и один JS на анализ. Шаблон компилирует сервер при старте
+  (`lib/template.js`), в браузер уходит Vue без компилятора, поэтому CSP строгая: без `unsafe-eval` и `unsafe-inline`.
 - **Выкладка** — Docker Compose за Traefik с сертификатом Let's Encrypt; контейнер read-only, без root,
   лимит 320 МБ. CI на GitHub Actions только проверяет: тесты и сборку образа.
 

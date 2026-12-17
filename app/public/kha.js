@@ -76,6 +76,8 @@ async function api(method, url, body, headers = {}, timeoutMs = TIMEOUT_MS) {
 const FINAL_STATUSES = [400, 403, 413, 423];
 
 createApp({
+	// функция render приходит готовой из assets/render.js: шаблон компилирует сервер (lib/template.js)
+	render: window.PLAZMA_RENDER,
 	data: () => ({
 		loaded: false,
 		tab: tabFromHash(),

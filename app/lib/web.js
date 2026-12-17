@@ -5,6 +5,7 @@ const express = require('express');
 const ExcelJS = require('exceljs');
 const JSZip = require('jszip');
 const path = require('path');
+const { compilePage } = require('./template');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -136,10 +137,13 @@ const sessionPage = (base) => '<!doctype html><html lang="ru"><head><meta charse
 // Маршруты анализа добавляются в возвращённый роутер, в конце — finish(router)
 const appRouter = ({ base, sessions, publicOrigin, page, loginPage }) => {
 	const router = express.Router({ caseSensitive: true, strict: true });
+	// шаблон #app компилируется здесь, при старте: в браузер уходит готовая функция render
+	const compiled = compilePage(page);
+	router.get('/assets/render.js', (req, res) => res.type('js').set('Cache-Control', 'no-cache').send(compiled.render));
 	// без долгого кэша: после выкладки браузер сразу берёт новые app.js/app.css (ETag даёт 304)
 	router.use('/assets', express.static(PUBLIC_DIR, { maxAge: 0 }));
 	router.get('/login', (req, res) => (sessions.fromRequest(req) ? res.redirect(base + '/') : res.type('html').send(loginPage)));
-	router.get('/', (req, res) => (sessions.fromRequest(req) ? res.type('html').send(page) : res.redirect(base + '/login')));
+	router.get('/', (req, res) => (sessions.fromRequest(req) ? res.type('html').send(compiled.page) : res.redirect(base + '/login')));
 
 	router.use('/api', (req, res, next) => {
 		if (req.method === 'GET') return next();
