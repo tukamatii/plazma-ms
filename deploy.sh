@@ -34,6 +34,7 @@ sync_to() {
         --exclude='specs/' \
         --exclude='.plans/' \
         --exclude='.github/' \
+        --exclude='e2e/' \
         --exclude='.env' \
         --exclude='.env.dev' \
         ./ "$HOST:$1/"

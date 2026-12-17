@@ -40,7 +40,8 @@
 | `.specify/`, `specs/`, `.claude/skills/` | spec-kit: конституция, спецификации фич, команды `/speckit-*` |
 | `docs/` | документация: морская вода, протокол КХА, эксплуатация, разработка; `docs/img` — скриншоты для README на обезличенных данных |
 | `.github/workflows/tests.yml` | CI: `npm test` и сборка образа на каждый push и pull request |
-| `.github/workflows/release.yml` | по тегу `vX.Y.Z`: тесты, сборка и публикация образа в GHCR |
+| `.github/workflows/release.yml` | по тегу `vX.Y.Z`: тесты, сборка, e2e по собранному образу и публикация в GHCR |
+| `e2e/` | сквозные тесты Playwright для релиза: вход, загрузка Excel, страницы, PDF, ZIP, CSP |
 | `LICENSE` | GNU AGPL-3.0 |
 
 ## Тесты
@@ -73,6 +74,18 @@ cd app && npm ci && npm test
 | `kha.test.js` | КХА без сервера: печать значений, «не опр.», ПДК, деление проб по таблицам, разбор Excel, умолчания из прошлого протокола, ручные правки и обновление из файла, счёт номеров, выдача через сутки, переход схемы 5 → 6, раскладка PDF |
 | `kha-server.test.js` | `/kha` на настоящем `server.js`: вход, Origin, загрузка, первый номер года, конфликт `rev`, пробы из другой загрузки, PDF и его имя, удаление и «Вернуть» |
 | `kha-page.test.js` | страница КХА: шаблон компилируется `lib/template.js`, имена есть в `kha.js`, правка ячейки, проверки перед PDF |
+
+### E2E
+
+`e2e/app.spec.mjs` (Playwright 1.66.0) гоняется в релизе против собранного образа: тот запускается
+read-only, данные во временной папке. Тест входит, загружает обезличенные `app/test/fixtures/results.xlsx`
+и `kha.xlsx`, открывает `/`, `/sea/` и `/kha/` на 1440 px и на телефоне в тёмной теме, отмечает две пробы,
+скачивает PDF пробы, общий PDF и ZIP. Любая ошибка в консоли браузера или нарушение CSP роняют тест.
+Локально, с запущенным приложением на 3001:
+
+```bash
+cd e2e && npm ci && npx playwright install chromium && npx playwright test
+```
 
 Локальный запуск: `DATA_DIR=$(mktemp -d) APP_USER=lab APP_PASSWORD=test
 SESSION_SECRET=$(openssl rand -hex 32) COOKIE_SECURE=false node server.js`,

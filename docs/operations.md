@@ -78,9 +78,14 @@ cp .env.example .env   # заполнить
 1. Ветка проверена на dev-стенде и влита в `main`, в `docker-compose.yml` новая версия.
 2. Тег `vX.Y.Z` на этом коммите и `git push origin vX.Y.Z`.
 3. CI (`.github/workflows/release.yml`) проверяет, что тег совпадает с версией в
-   `docker-compose.yml`, гоняет тесты, собирает образ с `app/build.json` и публикует
-   `ghcr.io/tukamatii/plazma-ms:X.Y.Z`. Опубликованную версию CI не перезаписывает.
+   `docker-compose.yml`, гоняет тесты, собирает образ с `app/build.json`, запускает его
+   read-only и гоняет по нему e2e (`e2e/`, Playwright), и только потом публикует
+   `ghcr.io/tukamatii/plazma-ms:X.Y.Z`. Упал e2e — образ не публикуется. Опубликованную
+   версию CI не перезаписывает.
 4. `./deploy.sh` — прод скачивает образ и перезапускается.
+
+Пробный прогон без публикации: Actions → «Образ в GHCR» → Run workflow, в поле тега —
+ветка, галочка «Пробный прогон». Собирает образ и гоняет e2e, в GHCR ничего не уходит.
 
 Пакет в GHCR публичный, сервер скачивает образ без токена. Собрать образ для старого
 тега — Actions → «Образ в GHCR» → Run workflow с тегом, например `v2.3.1`.
@@ -162,13 +167,15 @@ Docker. Не делайте `iptables -F`, `iptables-restore` без `-n` и
   писать; иначе 503. Его опрашивают healthcheck Docker и внешний монитор.
 - Контейнер со статусом unhealthy перезапускает таймер `plazma-autoheal`
   (Docker без Swarm сам этого не делает), запись в `journalctl -t plazma-autoheal`.
-- Снаружи сайт проверяет HetrixTools по `https://plazma.tukamat.ru/healthz`
-  с уведомлением в Telegram; сервер и графики — мониторинг Timeweb через
-  zabbix-агент. Бэкапы диска делает Timeweb.
+- Снаружи сайт проверяет Gatus на отдельном сервере (демо-стенд webops-test,
+  проверки в `compose/monitoring/live/tukamat.yaml` репозитория
+  [webops-stack](https://github.com/tukamatii/webops-stack)): `/healthz` раз в минуту,
+  срок сертификата, уведомления в Telegram. Сервер и графики — мониторинг Timeweb
+  через zabbix-агент. Бэкапы диска делает Timeweb.
 - `GET /healthz/backup` отвечает 503 `stale: backup`, если последний удачный
   бэкап старше 26 часов, и `stale: restore`, если проверка восстановления
   старше 35 дней. Отметки пишут скрипты бэкапа в `data/backup-ok` и
-  `data/restore-ok`. Его тоже опрашивает внешний монитор.
+  `data/restore-ok`. Gatus опрашивает его раз в 10 минут.
 
 ## Бэкапы
 

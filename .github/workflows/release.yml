@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Тег релиза, например v2.3.1"
+        description: "Тег релиза, например v2.3.1; для пробного прогона — ветка"
         required: true
         type: "string"
+      dry_run:
+        description: "Пробный прогон: сборка и e2e без публикации"
+        required: false
+        default: false
+        type: "boolean"
 
 permissions:
   contents: "read"
@@ -27,20 +32,32 @@ jobs:
     timeout-minutes: 20
     env:
       TAG: "${{ inputs.tag || github.ref_name }}"
+      DRY_RUN: "${{ inputs.dry_run && 'true' || 'false' }}"
       IMAGE: "ghcr.io/tukamatii/plazma-ms"
     steps:
       - name: "Тег — это версия"
         run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            if [[ ! "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "Ветка $TAG с недопустимыми символами" >&2
+              exit 1
+            fi
+            echo "VERSION=dry-run" >> "$GITHUB_ENV"
+            echo "REF=refs/heads/$TAG" >> "$GITHUB_ENV"
+            exit 0
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
             echo "Тег $TAG не похож на vX.Y.Z" >&2
             exit 1
           fi
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "REF=refs/tags/$TAG" >> "$GITHUB_ENV"
       - name: "Код по тегу"
         uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
         with:
-          ref: "refs/tags/${{ env.TAG }}"
+          ref: "${{ env.REF }}"
       - name: "Версия в docker-compose.yml совпадает с тегом"
+        if: "env.DRY_RUN != 'true'"
         run: |
           if ! grep -E '^ +image: ".*plazma' docker-compose.yml | grep -Fq -e ":$VERSION\"" -e ":-$VERSION}\""; then
             echo "В docker-compose.yml другая версия, чем в теге $TAG" >&2
@@ -67,7 +84,27 @@ jobs:
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
             --tag "$IMAGE:$VERSION" .
+      - name: "E2E против собранного образа"
+        run: |
+          if [ ! -d e2e ]; then
+            echo "::warning::В $TAG нет e2e/, сквозная проверка пропущена"
+            exit 0
+          fi
+          docker run -d --name "plazma-e2e" --read-only --tmpfs /tmp \
+            --tmpfs /app/data:uid=1000,gid=1000,mode=700 -p 127.0.0.1:3001:3001 \
+            -e APP_USER=lab -e APP_PASSWORD=test -e SESSION_SECRET="$(openssl rand -hex 32)" -e COOKIE_SECURE=false \
+            "$IMAGE:$VERSION"
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:3001/healthz && break
+            sleep 1
+          done
+          docker run --rm --network host --ipc host -e CI=1 -v "$PWD:/w" -w /w/e2e \
+            mcr.microsoft.com/playwright:v1.66.0-noble sh -c "npm ci --no-audit --no-fund && npx playwright test"
+      - name: "Логи приложения, если e2e упал"
+        if: "failure()"
+        run: "docker logs plazma-e2e || true"
       - name: "Публикация"
+        if: "env.DRY_RUN != 'true'"
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           ACTOR: "${{ github.actor }}"

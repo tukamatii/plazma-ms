@@ -6,3 +6,4 @@ host
 app/node_modules
 app/data
 app/test
+e2e
