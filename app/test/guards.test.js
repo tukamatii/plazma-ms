@@ -253,7 +253,7 @@ describe('защита: источник запроса, cookie, лимиты', 
 		assert.equal((await s.request('GET', '/healthz', { root: true })).status, 200);
 	});
 
-	test('/healthz/backup — 503 без свежего бэкапа и проверки восстановления, иначе ok', async () => {
+	test('/healthz/backup — 503 без свежего бэкапа, проверки восстановления и проверки репозитория, иначе ok', async () => {
 		const s = server();
 		const write = (kind, value) => fs.writeFileSync(path.join(s.dataDir, kind + '-ok'), value + '\n');
 		const check = async () => {
@@ -262,19 +262,30 @@ describe('защита: источник запроса, cookie, лимиты', 
 		};
 		const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
 		try {
-			assert.deepEqual(await check(), [503, 'stale: backup, restore']);
+			assert.deepEqual(await check(), [503, 'stale: backup, restore, check']);
 			write('backup', ago(1));
 			write('restore', ago(24 * 10));
+			assert.deepEqual(await check(), [503, 'stale: check']);
+			write('check', ago(24 * 3));
 			assert.deepEqual(await check(), [200, 'ok']);
 			write('backup', ago(27));
 			assert.deepEqual(await check(), [503, 'stale: backup']);
 			write('backup', ago(1));
-			write('restore', ago(24 * 36));
+			write('restore', ago(24 * 33));
 			assert.deepEqual(await check(), [503, 'stale: restore']);
+			write('restore', ago(24 * 31));
+			assert.deepEqual(await check(), [200, 'ok']);
 			write('restore', 'вчера');
 			assert.deepEqual(await check(), [503, 'stale: restore']);
+			write('restore', ago(24 * 10));
+			write('check', ago(24 * 9));
+			assert.deepEqual(await check(), [503, 'stale: check']);
+			write('check', ago(-2));
+			assert.deepEqual(await check(), [503, 'stale: check']);
+			write('check', ago(-0.5));
+			assert.deepEqual(await check(), [200, 'ok']);
 		} finally {
-			for (const kind of ['backup', 'restore']) fs.rmSync(path.join(s.dataDir, kind + '-ok'), { force: true });
+			for (const kind of ['backup', 'restore', 'check']) fs.rmSync(path.join(s.dataDir, kind + '-ok'), { force: true });
 		}
 	});
 });

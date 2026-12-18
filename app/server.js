@@ -122,10 +122,14 @@ app.get('/healthz', (req, res) => {
 });
 
 // Свежесть бэкапа для внешнего монитора. Файлы пишет host/backup (root на хосте): в data/backup-ok — время
-// последнего удачного бэкапа в S3, в data/restore-ok — последней удачной проверки восстановления. 503 — бэкапу
-// больше 26 часов или проверке больше 35 дней; монитор присылает уведомление
-const BACKUP_MAX_AGE = { backup: 26 * 3600e3, restore: 35 * 24 * 3600e3 };
+// последнего удачного бэкапа в S3, в data/restore-ok — последней удачной проверки восстановления (cron 1-го числа),
+// в data/check-ok — последней удачной проверки репозитория restic (cron по воскресеньям). 503 — бэкапу больше
+// 26 часов, проверке восстановления больше 32 суток или проверке репозитория больше 8 суток; монитор присылает
+// уведомление. Время из будущего (сбитые часы, подложенный файл) тоже несвежее: иначе ok был бы вечным
+const BACKUP_MAX_AGE = { backup: 26 * 3600e3, restore: 32 * 24 * 3600e3, check: 8 * 24 * 3600e3 };
+const BACKUP_CLOCK_SKEW = 3600e3;
 app.get('/healthz/backup', (req, res) => {
+	const now = Date.now();
 	const stale = Object.keys(BACKUP_MAX_AGE).filter((kind) => {
 		let at = NaN;
 		try {
@@ -133,7 +137,7 @@ app.get('/healthz/backup', (req, res) => {
 		} catch (e) {
 			// нет файла — бэкап или проверку считаем несвежими
 		}
-		return !(Date.now() - at <= BACKUP_MAX_AGE[kind]);
+		return !(now - at <= BACKUP_MAX_AGE[kind] && at <= now + BACKUP_CLOCK_SKEW);
 	});
 	res.set('Cache-Control', 'no-store').type('text/plain');
 	if (stale.length) res.status(503).send('stale: ' + stale.join(', '));
