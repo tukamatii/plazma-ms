@@ -284,13 +284,18 @@ case "$TARGET" in
         # plazma.db посреди записи; snapshot.db кладётся на dev как plazma.db и убирается с прода
         # в любом случае. Остальное data/ копируется под sudo: data/ прода принадлежит uid 1000
         # контейнера. Старые plazma.db-journal/-wal/-shm dev удаляются, чтобы не накатиться на новую базу.
+        # data/ обеих папок контролирует контейнер, поэтому root там файлы по пути не открывает: rsync
+        # переносит символьные ссылки как ссылки, chown -h их не разыменовывает, а снимок выходит из
+        # контейнера потоком (docker exec cat) и записывается от uid 1000, не от root.
         ssh -t "$HOST" "cd $DEV_DIR && $DEV_COMPOSE down && \
             trap 'docker exec plazma rm -f /app/data/snapshot.db' EXIT && trap 'exit 130' INT TERM HUP && \
             docker exec -e NODE_NO_WARNINGS=1 plazma node bin/snapshot.js && \
             sudo sh -c 'rsync -a --delete --delete-excluded \
                 --exclude=/plazma.db --exclude=/plazma.db-journal --exclude=/plazma.db-wal --exclude=/plazma.db-shm \
-                --exclude=/snapshot.db $PROD_DIR/data/ $DEV_DIR/data/ && \
-                cp $PROD_DIR/data/snapshot.db $DEV_DIR/data/plazma.db && chown -R 1000:1000 $DEV_DIR/data'"
+                --exclude=/snapshot.db $PROD_DIR/data/ $DEV_DIR/data/ && chown -R -h 1000:1000 $DEV_DIR/data' && \
+            docker exec plazma cat /app/data/snapshot.db | \
+                sudo setpriv --reuid=1000 --regid=1000 --clear-groups \
+                sh -c 'umask 077; cat > \"\$1.tmp\" && [ -s \"\$1.tmp\" ] && mv -f \"\$1.tmp\" \"\$1\"' x $DEV_DIR/data/plazma.db"
         ;;
     host-check)
         host_check
